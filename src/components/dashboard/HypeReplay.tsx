@@ -94,7 +94,7 @@ const HypeReplay = () => {
       </div>
 
       {/* Timeline bars */}
-      <div className="h-36 flex items-end gap-[3px] mb-2 flex-1">
+      <div className="h-48 flex items-end gap-1 mb-3 pt-4">
         {data.map((h, i) => (
           <div
             key={i}

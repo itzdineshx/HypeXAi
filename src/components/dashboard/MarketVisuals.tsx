@@ -203,35 +203,35 @@ const MarketVisuals = () => {
         </div>
       </div>
 
-      <div className="grid xl:grid-cols-[1.4fr_1fr] gap-5">
+      <div className="space-y-5">
         <div className="rounded-xl border border-border/60 bg-card/35 p-4">
           <div className="text-xs font-medium text-foreground mb-3">Mentions vs Sentiment Momentum</div>
-          <ResponsiveContainer width="100%" height={260}>
-            <ComposedChart data={momentumData}>
+          <ResponsiveContainer width="100%" height={290}>
+            <ComposedChart data={momentumData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
               <defs>
                 <linearGradient id="vizMentions" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="hsl(217, 91%, 60%)" stopOpacity={0.28} />
-                  <stop offset="100%" stopColor="hsl(217, 91%, 60%)" stopOpacity={0} />
+                  <stop offset="0%" stopColor="hsl(217, 91%, 60%)" stopOpacity={0.34} />
+                  <stop offset="100%" stopColor="hsl(217, 91%, 60%)" stopOpacity={0.02} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 12%, 16%)" />
-              <XAxis dataKey="time" tick={{ fontSize: 11, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
-              <YAxis yAxisId="left" tick={{ fontSize: 11, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
-              <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 12%, 18%)" vertical={false} />
+              <XAxis dataKey="time" tick={{ fontSize: 11, fill: "hsl(215, 20%, 58%)" }} axisLine={false} tickLine={false} />
+              <YAxis yAxisId="left" tick={{ fontSize: 11, fill: "hsl(215, 20%, 58%)" }} axisLine={false} tickLine={false} width={44} />
+              <YAxis yAxisId="right" orientation="right" domain={[0, 100]} tick={{ fontSize: 11, fill: "hsl(215, 20%, 58%)" }} axisLine={false} tickLine={false} width={36} />
               <Tooltip content={<InsightTooltip />} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Area yAxisId="left" type="monotone" dataKey="mentions" name="Mentions" stroke="hsl(217, 91%, 60%)" fill="url(#vizMentions)" strokeWidth={2} />
-              <Line yAxisId="right" type="monotone" dataKey="sentiment" name="Sentiment" stroke="hsl(270, 70%, 60%)" strokeWidth={2.2} dot={false} />
+              <Area yAxisId="left" type="monotone" dataKey="mentions" name="Mentions" stroke="hsl(217, 91%, 60%)" fill="url(#vizMentions)" strokeWidth={2.2} />
+              <Line yAxisId="right" type="monotone" dataKey="sentiment" name="Sentiment" stroke="hsl(270, 70%, 60%)" strokeWidth={2.4} dot={false} />
             </ComposedChart>
           </ResponsiveContainer>
         </div>
 
-        <div className="grid gap-5">
+        <div className="grid md:grid-cols-2 gap-5">
           <div className="rounded-xl border border-border/60 bg-card/35 p-4">
             <div className="text-xs font-medium text-foreground mb-3">Risk Composition</div>
-            <ResponsiveContainer width="100%" height={160}>
+            <ResponsiveContainer width="100%" height={190}>
               <PieChart>
-                <Pie data={riskData} dataKey="value" nameKey="name" innerRadius={36} outerRadius={60} paddingAngle={3}>
+                <Pie data={riskData} dataKey="value" nameKey="name" innerRadius={42} outerRadius={70} paddingAngle={3}>
                   {riskData.map((slice) => (
                     <Cell key={slice.name} fill={slice.color} />
                   ))}
@@ -251,11 +251,11 @@ const MarketVisuals = () => {
 
           <div className="rounded-xl border border-border/60 bg-card/35 p-4">
             <div className="text-xs font-medium text-foreground mb-3">Source Activity Quality</div>
-            <ResponsiveContainer width="100%" height={170}>
-              <BarChart data={sourceData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 12%, 16%)" />
-                <XAxis dataKey="source" tick={{ fontSize: 11, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={sourceData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 12%, 18%)" vertical={false} />
+                <XAxis dataKey="source" tick={{ fontSize: 11, fill: "hsl(215, 20%, 58%)" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "hsl(215, 20%, 58%)" }} axisLine={false} tickLine={false} />
                 <Tooltip content={<InsightTooltip />} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="posts" name="Posts" fill="hsl(217, 91%, 60%)" radius={[4, 4, 0, 0]} />

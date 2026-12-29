@@ -1,19 +1,43 @@
 {
-  "artifact": "D:\\Projects\\Hackathon\\hype-navigator\\backend\\ml_artifacts\\influencer_graph_analysis.json",
-  "nodes": 25,
-  "edges": 9,
+  "artifact": "E:\\tem\\HypeXAi\\backend\\ml_artifacts\\influencer_graph_analysis.json",
+  "nodes": 31,
+  "edges": 23,
   "top_influencers": [
     {
       "handle": "CryptoKing",
-      "score": 0.118405
+      "score": 0.064155
     },
     {
       "handle": "WhaleAlert",
-      "score": 0.113065
+      "score": 0.061194
     },
     {
       "handle": "AlphaLeaks",
-      "score": 0.107503
+      "score": 0.058109
+    },
+    {
+      "handle": "DegenTrader",
+      "score": 0.053296
+    },
+    {
+      "handle": "ChainPulse",
+      "score": 0.052433
+    },
+    {
+      "handle": "MemeOracle",
+      "score": 0.037415
+    },
+    {
+      "handle": "MemeHunter",
+      "score": 0.035469
+    },
+    {
+      "handle": "PumpScanner",
+      "score": 0.030171
+    },
+    {
+      "handle": "RiskHunter",
+      "score": 0.028184
     }
   ]
 }

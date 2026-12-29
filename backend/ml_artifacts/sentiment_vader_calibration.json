@@ -1,7 +1,7 @@
 {
   "model": "vader",
-  "artifact": "D:\\Projects\\Hackathon\\hype-navigator\\backend\\ml_artifacts\\sentiment_vader_calibration.json",
-  "sample_size": 8,
-  "negative_threshold": 0.0,
-  "positive_threshold": 0.18850800000000012
+  "artifact": "E:\\tem\\HypeXAi\\backend\\ml_artifacts\\sentiment_vader_calibration.json",
+  "sample_size": 19,
+  "negative_threshold": -0.2732,
+  "positive_threshold": 0.0
 }
