@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, TrendingUp, Zap } from "lucide-react";
 import { fetchJson, timeAgo } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 
 type AlertItem = {
   id: number;
@@ -8,6 +9,7 @@ type AlertItem = {
   title: string;
   coin_symbol: string;
   message: string;
+  status?: string;
   created_at: string;
 };
 
@@ -79,30 +81,20 @@ const getIcon = (type: string) => {
   return Zap;
 };
 
-const AlertPanel = () => {
-  const [alerts, setAlerts] = useState<UIAlert[]>(fallbackAlerts);
+const AlertPanel = ({ search = "" }: { search?: string }) => {
+  const { snapshot } = useRealtime();
+  const [fetchedAlerts, setFetchedAlerts] = useState<AlertItem[]>([]);
 
   useEffect(() => {
+    if (snapshot?.alerts && snapshot.alerts.length > 0) return;
     let mounted = true;
 
     const load = async () => {
       try {
         const payload = await fetchJson<AlertItem[]>("/alerts?status=active&limit=8");
-        if (!mounted || payload.length === 0) return;
-
-        setAlerts(
-          payload.map((item) => {
-            const type = getType(item.severity);
-            return {
-              type,
-              icon: getIcon(type),
-              title: item.title,
-              coin: `$${item.coin_symbol}`,
-              message: item.message,
-              time: timeAgo(item.created_at),
-            };
-          })
-        );
+        if (mounted && payload.length > 0) {
+          setFetchedAlerts(payload);
+        }
       } catch {
         // Keep fallback alerts when backend is unavailable.
       }
@@ -113,7 +105,35 @@ const AlertPanel = () => {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [snapshot]);
+
+  const alerts = useMemo(() => {
+    const source = snapshot?.alerts?.length ? snapshot.alerts : fetchedAlerts;
+    const activeOnly = source.filter((item) => !item.status || item.status === "active" || item.status === "investigating");
+    const term = search.trim().toLowerCase();
+    const filtered = term
+      ? activeOnly.filter(
+          (item) =>
+            item.coin_symbol.toLowerCase().includes(term) ||
+            item.title.toLowerCase().includes(term) ||
+            item.message.toLowerCase().includes(term)
+        )
+      : activeOnly;
+
+    if (filtered.length === 0 && source.length === 0) return fallbackAlerts;
+
+    return filtered.slice(0, 8).map((item) => {
+      const type = getType(item.severity);
+      return {
+        type,
+        icon: getIcon(type),
+        title: item.title,
+        coin: `$${item.coin_symbol}`,
+        message: item.message,
+        time: timeAgo(item.created_at),
+      };
+    });
+  }, [snapshot, fetchedAlerts, search]);
 
   return (
     <div className="glass rounded-2xl p-6 glow-border">
@@ -125,10 +145,10 @@ const AlertPanel = () => {
         <span className="text-xs font-mono text-primary">{alerts.length} active</span>
       </div>
 
-      <div className="space-y-3">
+      <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
         {alerts.map((a, i) => (
           <div
-            key={i}
+            key={`${a.coin}-${a.title}-${i}`}
             className={`flex items-start gap-3 p-3 rounded-xl border transition-all duration-200 hover:scale-[1.01] ${colorMap[a.type]}`}
           >
             <a.icon className={`w-4 h-4 mt-0.5 flex-shrink-0 ${iconColorMap[a.type]}`} />

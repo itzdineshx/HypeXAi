@@ -16,6 +16,7 @@ import {
   YAxis,
 } from "recharts";
 import { fetchJson } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 
 type TrendPoint = {
   ts: string;
@@ -85,12 +86,13 @@ const classifyRisk = (riskLevel: string, trust: number): "Low" | "Medium" | "Hig
   return "Low";
 };
 
-const InsightTooltip = ({ active, payload, label }: any) => {
+type TooltipEntry = { name?: string; value?: number | string; color?: string };
+const InsightTooltip = ({ active, payload, label }: { active?: boolean; payload?: TooltipEntry[]; label?: string }) => {
   if (!active || !payload || payload.length === 0) return null;
   return (
     <div className="glass-strong rounded-lg p-3 text-xs">
       <div className="font-semibold text-foreground mb-1">{label}</div>
-      {payload.map((item: any, idx: number) => (
+      {payload.map((item, idx) => (
         <div key={idx} className="text-muted-foreground">
           <span style={{ color: item.color }} className="font-medium">{item.name}</span>: {item.value}
         </div>
@@ -100,6 +102,7 @@ const InsightTooltip = ({ active, payload, label }: any) => {
 };
 
 const MarketVisuals = () => {
+  const { tickCount } = useRealtime();
   const [momentumData, setMomentumData] = useState<MomentumPoint[]>(momentumFallback);
   const [riskData, setRiskData] = useState<RiskSlice[]>(riskFallback);
   const [sourceData, setSourceData] = useState<SourceBar[]>(sourceFallback);
@@ -175,7 +178,7 @@ const MarketVisuals = () => {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [tickCount]);
 
   const netMomentum = useMemo(() => {
     if (momentumData.length < 2) return 0;

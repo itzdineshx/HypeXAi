@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import TopBar from "@/components/dashboard/TopBar";
@@ -9,16 +9,27 @@ import InfluenceRadar from "@/components/dashboard/InfluenceRadar";
 import AlertPanel from "@/components/dashboard/AlertPanel";
 import TrendingCoins from "@/components/dashboard/TrendingCoins";
 import MarketVisuals from "@/components/dashboard/MarketVisuals";
+import { useRealtime } from "@/lib/realtime";
 
 const Dashboard = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [timeFilter, setTimeFilter] = useState("24h");
   const [search, setSearch] = useState("");
+  const { status, snapshot, tickCount } = useRealtime();
+
+  const selectedSymbol = useMemo(() => {
+    const term = search.trim().toUpperCase();
+    if (!term || !snapshot?.trending?.length) return "DOGE";
+    const match = snapshot.trending.find(
+      (c) => c.symbol.toUpperCase().includes(term) || c.name.toUpperCase().includes(term)
+    );
+    return match ? match.symbol : "DOGE";
+  }, [search, snapshot]);
 
   return (
     <div className="min-h-screen bg-background flex">
       <DashboardSidebar collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />
-      
+
       <div className="flex-1 flex flex-col min-h-screen overflow-hidden">
         <TopBar
           search={search}
@@ -27,9 +38,8 @@ const Dashboard = () => {
           onTimeFilterChange={setTimeFilter}
           onToggleSidebar={() => setSidebarCollapsed(!sidebarCollapsed)}
         />
-        
-        <main className="flex-1 overflow-y-auto p-6 space-y-6 gradient-bg-subtle">
 
+        <main className="flex-1 overflow-y-auto p-6 space-y-6 gradient-bg-subtle">
           <motion.section
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
@@ -44,33 +54,35 @@ const Dashboard = () => {
                   Unified command center for hype momentum, trust quality, social intensity, and anomaly detection.
                 </p>
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center text-[11px] min-w-[260px]">
+              <div className="grid grid-cols-3 gap-2 text-center text-[11px] min-w-[280px]">
                 <div className="rounded-lg border border-border/60 bg-card/55 py-2 px-2">
-                  <div className="text-muted-foreground">Tracking</div>
-                  <div className="font-semibold text-foreground">24h Cycle</div>
+                  <div className="text-muted-foreground">Tracked</div>
+                  <div className="font-semibold text-foreground">{snapshot?.summary?.tracked_coins ?? "--"} Coins</div>
                 </div>
                 <div className="rounded-lg border border-border/60 bg-card/55 py-2 px-2">
-                  <div className="text-muted-foreground">Model</div>
-                  <div className="font-semibold text-success">Live</div>
+                  <div className="text-muted-foreground">Stream</div>
+                  <div className={`font-semibold ${status === "offline" ? "text-destructive" : "text-success"}`}>
+                    {status === "connected" ? "WebSocket" : status === "polling" ? "Live Poll" : status}
+                  </div>
                 </div>
                 <div className="rounded-lg border border-border/60 bg-card/55 py-2 px-2">
-                  <div className="text-muted-foreground">Signals</div>
-                  <div className="font-semibold text-primary">Realtime</div>
+                  <div className="text-muted-foreground">Live Ticks</div>
+                  <div className="font-semibold text-primary font-mono">#{tickCount}</div>
                 </div>
               </div>
             </div>
           </motion.section>
 
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4 }}>
-            <MetricCards />
+            <MetricCards search={search} />
           </motion.div>
 
           <div className="grid xl:grid-cols-[1.7fr_1fr] gap-6">
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
-              <TrendChart />
+              <TrendChart symbol={selectedSymbol} timeFilter={timeFilter} />
             </motion.div>
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.16 }}>
-              <AlertPanel />
+              <AlertPanel search={search} />
             </motion.div>
           </div>
 
@@ -79,7 +91,7 @@ const Dashboard = () => {
           </motion.div>
 
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }}>
-            <TrendingCoins />
+            <TrendingCoins search={search} />
           </motion.div>
 
           <div className="grid lg:grid-cols-2 gap-6">

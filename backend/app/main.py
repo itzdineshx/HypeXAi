@@ -7,7 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.db.init_db import seed_database
-from app.db.session import SessionLocal, ensure_indexes, ping_db
+from app.db.session import SessionLocal, close_mongo_client, ensure_indexes
+from app.services.realtime_engine import realtime_hub
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -15,14 +16,15 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    db_ready = ping_db(raise_on_error=False)
-    if db_ready:
-        db = SessionLocal()
-        ensure_indexes(db)
-        seed_database(db)
-    else:
-        logger.warning("Starting API without MongoDB initialization because database is unreachable at startup")
-    yield
+    db = SessionLocal()
+    ensure_indexes(db)
+    seed_database(db)
+    realtime_hub.start()
+    try:
+        yield
+    finally:
+        await realtime_hub.stop()
+        close_mongo_client()
 
 
 app = FastAPI(

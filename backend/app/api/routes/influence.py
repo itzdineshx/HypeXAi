@@ -1,3 +1,4 @@
+from datetime import datetime
 import math
 
 from fastapi import APIRouter, Depends, Query
@@ -27,6 +28,20 @@ def get_top_influencers(
 def get_influence_metrics(db: Database = Depends(get_db)) -> list[InfluenceMetricOut]:
     docs = list(db["influence_metrics"].find({}, {"_id": 0}))
     return [InfluenceMetricOut(**doc) for doc in docs]
+
+
+@router.get("/activity")
+def get_influence_activity(db: Database = Depends(get_db)) -> list[dict[str, str | int]]:
+    buckets = {"00": 0, "04": 0, "08": 0, "12": 0, "16": 0, "20": 0}
+    posts = list(db["social_posts"].find({}, {"_id": 0, "created_at": 1}).limit(1000))
+    for post in posts:
+        created_at = post.get("created_at")
+        hour = created_at.hour if isinstance(created_at, datetime) else 12
+        bucket_hour = (hour // 4) * 4
+        key = f"{bucket_hour:02d}"
+        if key in buckets:
+            buckets[key] += 1
+    return [{"hour": hour, "posts": count} for hour, count in buckets.items()]
 
 
 @router.get("/radar")

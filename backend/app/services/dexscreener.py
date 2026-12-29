@@ -1,8 +1,19 @@
+from __future__ import annotations
+
+import threading
+import time
 from typing import Any
 
 import httpx
 
 from app.core.config import get_settings
+
+_PAIR_CACHE_TTL_SECONDS = 15.0
+_PROFILE_CACHE_TTL_SECONDS = 60.0
+
+_cache_lock = threading.RLock()
+_pair_cache: dict[tuple[str, int], tuple[float, list[dict[str, Any]]]] = {}
+_profile_cache: tuple[float, list[dict[str, Any]]] | None = None
 
 
 def _to_float(value: Any) -> float | None:
@@ -87,16 +98,7 @@ def market_mood_emoji(change_24h: float, trust_score: int, hype_score: int) -> s
     return "\U0001F9ED"
 
 
-def _fetch_latest_token_profiles(timeout_seconds: float = 8.0) -> list[dict[str, Any]]:
-    settings = get_settings()
-    try:
-        with httpx.Client(timeout=timeout_seconds) as client:
-            response = client.get(settings.dexscreener_profile_url)
-            response.raise_for_status()
-            payload = response.json()
-    except (httpx.HTTPError, ValueError):
-        return []
-
+def _parse_profiles_payload(payload: Any) -> list[dict[str, Any]]:
     if isinstance(payload, list):
         return [item for item in payload if isinstance(item, dict)]
 
@@ -109,59 +111,8 @@ def _fetch_latest_token_profiles(timeout_seconds: float = 8.0) -> list[dict[str,
     return []
 
 
-def _profile_payload(profile: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not profile:
-        return None
-
-    return {
-        "chain_id": profile.get("chainId"),
-        "token_address": profile.get("tokenAddress"),
-        "icon": profile.get("icon"),
-        "header": profile.get("header"),
-        "description": profile.get("description"),
-        "links": _extract_profile_links(profile),
-    }
-
-
-def _find_profile_for_pair(pair: dict[str, Any] | None, profiles: list[dict[str, Any]]) -> dict[str, Any] | None:
-    if not pair:
-        return None
-
-    base_token = pair.get("baseToken") or {}
-    token_address = str(base_token.get("address") or "").lower()
-    chain_id = _normalize_chain_id(pair.get("chainId"))
-
-    if not token_address:
-        return None
-
-    for profile in profiles:
-        profile_address = str(profile.get("tokenAddress") or "").lower()
-        profile_chain = _normalize_chain_id(profile.get("chainId"))
-        if profile_address == token_address and profile_chain == chain_id:
-            return profile
-
-    return None
-
-
-def fetch_top_pairs_for_symbol(
-    symbol: str,
-    timeout_seconds: float = 8.0,
-    limit: int = 5,
-) -> list[dict[str, Any]]:
-    symbol = symbol.upper().strip()
-    if not symbol:
-        return []
-
-    try:
-        settings = get_settings()
-        with httpx.Client(timeout=timeout_seconds) as client:
-            response = client.get(settings.dexscreener_search_url, params={"q": symbol})
-            response.raise_for_status()
-            payload = response.json()
-    except (httpx.HTTPError, ValueError):
-        return []
-
-    raw_pairs = payload.get("pairs") or []
+def _parse_pairs_payload(symbol: str, payload: Any, limit: int) -> list[dict[str, Any]]:
+    raw_pairs = (payload or {}).get("pairs") or []
     symbol_matches = []
 
     for pair in raw_pairs:
@@ -195,10 +146,191 @@ def fetch_top_pairs_for_symbol(
     return output
 
 
+def _get_cached_pairs(symbol: str, limit: int) -> list[dict[str, Any]] | None:
+    now = time.monotonic()
+    with _cache_lock:
+        entry = _pair_cache.get((symbol, limit))
+        if entry and (now - entry[0]) < _PAIR_CACHE_TTL_SECONDS:
+            return entry[1]
+    return None
+
+
+def _set_cached_pairs(symbol: str, limit: int, pairs: list[dict[str, Any]]) -> None:
+    with _cache_lock:
+        _pair_cache[(symbol, limit)] = (time.monotonic(), pairs)
+
+
+def _get_cached_profiles() -> list[dict[str, Any]] | None:
+    now = time.monotonic()
+    with _cache_lock:
+        if _profile_cache and (now - _profile_cache[0]) < _PROFILE_CACHE_TTL_SECONDS:
+            return _profile_cache[1]
+    return None
+
+
+def _set_cached_profiles(profiles: list[dict[str, Any]]) -> None:
+    global _profile_cache
+    with _cache_lock:
+        _profile_cache = (time.monotonic(), profiles)
+
+
+def _fetch_latest_token_profiles(timeout_seconds: float = 8.0) -> list[dict[str, Any]]:
+    cached = _get_cached_profiles()
+    if cached is not None:
+        return cached
+
+    settings = get_settings()
+    try:
+        with httpx.Client(timeout=timeout_seconds) as client:
+            response = client.get(settings.dexscreener_profile_url)
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return []
+
+    parsed = _parse_profiles_payload(payload)
+    _set_cached_profiles(parsed)
+    return parsed
+
+
+async def _fetch_latest_token_profiles_async(
+    client: httpx.AsyncClient,
+    timeout_seconds: float = 8.0,
+) -> list[dict[str, Any]]:
+    cached = _get_cached_profiles()
+    if cached is not None:
+        return cached
+
+    settings = get_settings()
+    try:
+        response = await client.get(settings.dexscreener_profile_url, timeout=timeout_seconds)
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return []
+
+    parsed = _parse_profiles_payload(payload)
+    _set_cached_profiles(parsed)
+    return parsed
+
+
+def _profile_payload(profile: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not profile:
+        return None
+
+    return {
+        "chain_id": profile.get("chainId"),
+        "token_address": profile.get("tokenAddress"),
+        "icon": profile.get("icon"),
+        "header": profile.get("header"),
+        "description": profile.get("description"),
+        "links": _extract_profile_links(profile),
+    }
+
+
+def _find_profile_for_pair(pair: dict[str, Any] | None, profiles: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not pair:
+        return None
+
+    pair_url = str(pair.get("url") or "").lower()
+    chain_id = _normalize_chain_id(pair.get("chain_id"))
+
+    for profile in profiles:
+        profile_address = str(profile.get("tokenAddress") or "").lower()
+        profile_chain = _normalize_chain_id(profile.get("chainId"))
+        if profile_address and profile_chain == chain_id and profile_address in pair_url:
+            return profile
+
+    return None
+
+
+def fetch_top_pairs_for_symbol(
+    symbol: str,
+    timeout_seconds: float = 8.0,
+    limit: int = 5,
+    bypass_cache: bool = False,
+) -> list[dict[str, Any]]:
+    symbol = symbol.upper().strip()
+    if not symbol:
+        return []
+
+    if not bypass_cache:
+        cached = _get_cached_pairs(symbol, limit)
+        if cached is not None:
+            return cached
+
+    try:
+        settings = get_settings()
+        with httpx.Client(timeout=timeout_seconds) as client:
+            response = client.get(settings.dexscreener_search_url, params={"q": symbol})
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return []
+
+    output = _parse_pairs_payload(symbol, payload, limit)
+    _set_cached_pairs(symbol, limit, output)
+    return output
+
+
+async def fetch_top_pairs_for_symbol_async(
+    symbol: str,
+    client: httpx.AsyncClient,
+    timeout_seconds: float = 8.0,
+    limit: int = 5,
+    bypass_cache: bool = False,
+) -> list[dict[str, Any]]:
+    symbol = symbol.upper().strip()
+    if not symbol:
+        return []
+
+    if not bypass_cache:
+        cached = _get_cached_pairs(symbol, limit)
+        if cached is not None:
+            return cached
+
+    try:
+        settings = get_settings()
+        response = await client.get(settings.dexscreener_search_url, params={"q": symbol}, timeout=timeout_seconds)
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return []
+
+    output = _parse_pairs_payload(symbol, payload, limit)
+    _set_cached_pairs(symbol, limit, output)
+    return output
+
+
 def fetch_realtime_coin_snapshot(symbol: str, timeout_seconds: float = 8.0) -> dict[str, Any]:
     top_pairs = fetch_top_pairs_for_symbol(symbol=symbol, timeout_seconds=timeout_seconds, limit=5)
     pair = top_pairs[0] if top_pairs else None
     profiles = _fetch_latest_token_profiles(timeout_seconds=timeout_seconds)
+    matched_profile = _find_profile_for_pair(pair=pair, profiles=profiles)
+
+    effective_change = _to_float((pair or {}).get("price_change_h24")) or 0.0
+    return {
+        "dex_pair": pair,
+        "top_pairs": top_pairs,
+        "dex_profile": _profile_payload(matched_profile),
+        "emoji": coin_emoji(symbol),
+        "market_emoji": market_mood_emoji(change_24h=effective_change, trust_score=65, hype_score=65),
+    }
+
+
+async def fetch_realtime_coin_snapshot_async(
+    symbol: str,
+    client: httpx.AsyncClient,
+    timeout_seconds: float = 8.0,
+) -> dict[str, Any]:
+    top_pairs = await fetch_top_pairs_for_symbol_async(
+        symbol=symbol,
+        client=client,
+        timeout_seconds=timeout_seconds,
+        limit=5,
+    )
+    pair = top_pairs[0] if top_pairs else None
+    profiles = await _fetch_latest_token_profiles_async(client=client, timeout_seconds=timeout_seconds)
     matched_profile = _find_profile_for_pair(pair=pair, profiles=profiles)
 
     effective_change = _to_float((pair or {}).get("price_change_h24")) or 0.0

@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { RealtimeProvider } from "@/lib/realtime";
 import RequireWalletAuth from "./components/RequireWalletAuth.tsx";
 import Index from "./pages/Index.tsx";
 import Login from "./pages/Login.tsx";
@@ -20,29 +21,31 @@ const queryClient = new QueryClient();
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Routes>
-          <Route path="/" element={<Index />} />
-          <Route path="/login" element={<Login />} />
+    <RealtimeProvider>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <Routes>
+            <Route path="/" element={<Index />} />
+            <Route path="/login" element={<Login />} />
 
-          <Route element={<RequireWalletAuth />}>
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/trends" element={<Trends />} />
-            <Route path="/alerts" element={<Alerts />} />
-            <Route path="/replay" element={<Replay />} />
-            <Route path="/influence" element={<Influence />} />
-            <Route path="/playground" element={<Playground />} />
-            <Route path="/report" element={<Report />} />
-            <Route path="/coin/:coinId" element={<CoinDetail />} />
-          </Route>
+            <Route element={<RequireWalletAuth />}>
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/trends" element={<Trends />} />
+              <Route path="/alerts" element={<Alerts />} />
+              <Route path="/replay" element={<Replay />} />
+              <Route path="/influence" element={<Influence />} />
+              <Route path="/playground" element={<Playground />} />
+              <Route path="/report" element={<Report />} />
+              <Route path="/coin/:coinId" element={<CoinDetail />} />
+            </Route>
 
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </BrowserRouter>
-    </TooltipProvider>
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </BrowserRouter>
+      </TooltipProvider>
+    </RealtimeProvider>
   </QueryClientProvider>
 );
 

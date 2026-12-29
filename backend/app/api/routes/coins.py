@@ -1,12 +1,13 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+import httpx
 from pymongo import DESCENDING
 from pymongo.database import Database
 
 from app.db.session import get_db
 from app.schemas import AlertOut, CoinDetailOut, CoinOut, CoinRealtimeOut, DexPairOut, DexTokenProfileOut, InfluencerOut
-from app.services.dexscreener import fetch_realtime_coin_snapshot, market_mood_emoji
+from app.services.dexscreener import fetch_realtime_coin_snapshot_async, market_mood_emoji
 
 router = APIRouter()
 
@@ -29,12 +30,14 @@ def list_coins(
 
 
 @router.get("/{symbol}", response_model=CoinDetailOut)
-def get_coin(symbol: str, db: Database = Depends(get_db)) -> CoinDetailOut:
+async def get_coin(symbol: str, db: Database = Depends(get_db)) -> CoinDetailOut:
     coin = db["coins"].find_one({"symbol": symbol.upper()}, {"_id": 0})
     if not coin:
         raise HTTPException(status_code=404, detail=f"Coin '{symbol}' not found")
 
-    snapshot = fetch_realtime_coin_snapshot(symbol=str(coin["symbol"]))
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        snapshot = await fetch_realtime_coin_snapshot_async(symbol=str(coin["symbol"]), client=client)
+
     pair_payload = snapshot.get("dex_pair")
     profile_payload = snapshot.get("dex_profile")
     dex_pair = DexPairOut(**pair_payload) if pair_payload else None
@@ -68,12 +71,14 @@ def get_coin(symbol: str, db: Database = Depends(get_db)) -> CoinDetailOut:
 
 
 @router.get("/{symbol}/realtime", response_model=CoinRealtimeOut)
-def get_coin_realtime(symbol: str, db: Database = Depends(get_db)) -> CoinRealtimeOut:
+async def get_coin_realtime(symbol: str, db: Database = Depends(get_db)) -> CoinRealtimeOut:
     coin = db["coins"].find_one({"symbol": symbol.upper()}, {"_id": 0})
     if not coin:
         raise HTTPException(status_code=404, detail=f"Coin '{symbol}' not found")
 
-    snapshot = fetch_realtime_coin_snapshot(symbol=str(coin["symbol"]))
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        snapshot = await fetch_realtime_coin_snapshot_async(symbol=str(coin["symbol"]), client=client)
+
     pair_payload = snapshot.get("dex_pair")
     profile_payload = snapshot.get("dex_profile")
     top_pairs_payload = snapshot.get("top_pairs") or []
@@ -127,7 +132,6 @@ def get_coin_alerts(
 
 @router.get("/{symbol}/influencers", response_model=list[InfluencerOut])
 def get_coin_influencers(symbol: str, db: Database = Depends(get_db)) -> list[InfluencerOut]:
-    # Temporary signal: return top influencers for tracked symbols.
     coin_exists = db["coins"].find_one({"symbol": symbol.upper()}, {"symbol": 1})
     if not coin_exists:
         raise HTTPException(status_code=404, detail=f"Coin '{symbol}' not found")

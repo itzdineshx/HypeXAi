@@ -1,53 +1,43 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
 import { Play, Pause, SkipBack, SkipForward, Clock, TrendingUp, Flame, BarChart3 } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { Button } from "@/components/ui/button";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import TopBar from "@/components/dashboard/TopBar";
+import { fetchJson, formatPrice } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 
-const coins = [
-  { id: "doge", name: "DOGE", symbol: "$DOGE" },
-  { id: "pepe", name: "PEPE", symbol: "$PEPE" },
-  { id: "shib", name: "SHIB", symbol: "$SHIB" },
-  { id: "wif", name: "WIF", symbol: "$WIF" },
-];
-
-const generateData = (seed: number) =>
-  Array.from({ length: 30 }, (_, i) => ({
-    day: i + 1,
-    hype: Math.round(20 + Math.sin(i * 0.3 + seed) * 30 + Math.random() * 25),
-    mentions: Math.round(500 + Math.sin(i * 0.2 + seed) * 400 + Math.random() * 300),
-    sentiment: Math.round(40 + Math.cos(i * 0.25 + seed) * 25 + Math.random() * 10),
-  }));
-
-const coinData: Record<string, ReturnType<typeof generateData>> = {
-  doge: generateData(1),
-  pepe: generateData(2.5),
-  shib: generateData(4),
-  wif: generateData(5.5),
+type TrendPoint = {
+  coin_symbol: string;
+  ts: string;
+  mentions: number;
+  sentiment: number;
+  price: number;
 };
 
-const events = [
-  { day: 5, label: "Elon tweet", type: "viral" },
-  { day: 12, label: "Exchange listing", type: "catalyst" },
-  { day: 18, label: "Whale dump", type: "danger" },
-  { day: 24, label: "Community AMA", type: "organic" },
-];
+type ReplayEvent = {
+  id: number;
+  coin_symbol: string;
+  event_type: string;
+  description: string;
+  impact_score: number;
+  occurred_at: string;
+};
 
 const eventColors: Record<string, string> = {
-  viral: "bg-primary text-primary-foreground",
-  catalyst: "bg-success text-success-foreground",
-  danger: "bg-destructive text-destructive-foreground",
-  organic: "bg-secondary text-secondary-foreground",
+  "mention-spike": "bg-primary text-primary-foreground",
+  "exchange-flow": "bg-destructive text-destructive-foreground",
+  "sentiment-shift": "bg-secondary text-secondary-foreground",
 };
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+type TooltipEntry = { name?: string; value?: number | string; color?: string };
+const CustomTooltip = ({ active, payload, label }: { active?: boolean; payload?: TooltipEntry[]; label?: string }) => {
   if (!active || !payload) return null;
   return (
     <div className="glass-strong rounded-lg p-3 text-xs space-y-1">
-      <div className="font-semibold text-foreground">Day {label}</div>
-      {payload.map((p: any, i: number) => (
+      <div className="font-semibold text-foreground">{label}</div>
+      {payload.map((p, i) => (
         <div key={i} style={{ color: p.color }}>{p.name}: {p.value}</div>
       ))}
     </div>
@@ -58,30 +48,98 @@ const Replay = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [timeFilter, setTimeFilter] = useState("30d");
   const [search, setSearch] = useState("");
-  const [selectedCoin, setSelectedCoin] = useState("doge");
+  const [selectedCoin, setSelectedCoin] = useState("DOGE");
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [speed, setSpeed] = useState(400);
 
-  const data = coinData[selectedCoin];
+  const { snapshot, tickCount } = useRealtime();
+  const [trendPoints, setTrendPoints] = useState<TrendPoint[]>([]);
+  const [events, setEvents] = useState<ReplayEvent[]>([]);
+
+  const coinTabs = useMemo(() => {
+    const base = snapshot?.trending?.length
+      ? snapshot.trending.slice(0, 6).map((c) => c.symbol)
+      : ["DOGE", "PEPE", "SHIB", "WIF", "BONK"];
+    const term = search.trim().toUpperCase();
+    return term ? base.filter((s) => s.includes(term)) : base;
+  }, [snapshot, search]);
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      try {
+        const [trendRes, eventRes] = await Promise.allSettled([
+          fetchJson<TrendPoint[]>(`/dashboard/trend-chart?symbol=${encodeURIComponent(selectedCoin)}&limit=40`),
+          fetchJson<ReplayEvent[]>(`/replay/events?symbol=${encodeURIComponent(selectedCoin)}&limit=20`),
+        ]);
+        if (!mounted) return;
+        if (trendRes.status === "fulfilled") {
+          setTrendPoints(trendRes.value.slice().reverse());
+        }
+        if (eventRes.status === "fulfilled") {
+          setEvents(eventRes.value);
+        }
+      } catch {
+        // Keep last state.
+      }
+    };
+    void load();
+    return () => {
+      mounted = false;
+    };
+  }, [selectedCoin, tickCount]);
+
+  const data = useMemo(() => {
+    if (trendPoints.length === 0) {
+      return [{ day: 1, label: "Now", hype: 50, mentions: 100, sentiment: 50, price: 0 }];
+    }
+    const maxMentions = Math.max(...trendPoints.map((p) => p.mentions), 1);
+    const minMentions = Math.min(...trendPoints.map((p) => p.mentions), 0);
+    const span = Math.max(1, maxMentions - minMentions);
+
+    return trendPoints.map((p, idx) => {
+      const normalizedMentions = Math.round(((p.mentions - minMentions) / span) * 70 + 20);
+      const hype = Math.min(100, Math.max(10, Math.round(normalizedMentions * 0.6 + p.sentiment * 0.4)));
+      return {
+        day: idx + 1,
+        label: new Date(p.ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+        hype,
+        mentions: p.mentions,
+        sentiment: p.sentiment,
+        price: p.price,
+      };
+    });
+  }, [trendPoints]);
+
+  useEffect(() => {
+    if (position >= data.length) {
+      setPosition(Math.max(0, data.length - 1));
+    }
+  }, [data.length, position]);
 
   useEffect(() => {
     if (playing) {
       intervalRef.current = setInterval(() => {
         setPosition((prev) => {
-          if (prev >= data.length - 1) { setPlaying(false); return prev; }
+          if (prev >= data.length - 1) {
+            setPlaying(false);
+            return prev;
+          }
           return prev + 1;
         });
       }, speed);
     }
-    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
   }, [playing, speed, data.length]);
 
-  const visibleData = data.slice(0, position + 1);
-  const current = data[position];
-  const peakHype = Math.max(...data.map(d => d.hype));
-  const activeEvents = events.filter(e => e.day <= position + 1);
+  const safePos = Math.min(position, Math.max(0, data.length - 1));
+  const visibleData = data.slice(0, safePos + 1);
+  const current = data[safePos];
+  const peakHype = Math.max(...data.map((d) => d.hype));
 
   return (
     <div className="min-h-screen bg-background flex">
@@ -89,44 +147,45 @@ const Replay = () => {
       <div className="flex-1 flex flex-col min-h-screen overflow-hidden">
         <TopBar search={search} onSearchChange={setSearch} timeFilter={timeFilter} onTimeFilterChange={setTimeFilter} onToggleSidebar={() => setSidebarCollapsed(!sidebarCollapsed)} />
         <main className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Header with coin selector */}
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex items-center justify-between flex-wrap gap-4">
             <div>
-              <h2 className="text-lg font-bold text-foreground">⏳ Hype Replay</h2>
-              <p className="text-xs text-muted-foreground">Replay how hype evolved over time</p>
+              <h2 className="text-lg font-bold text-foreground">⏳ Hype Replay ({selectedCoin})</h2>
+              <p className="text-xs text-muted-foreground">Replay live & historical hype trajectory from backend trend points</p>
             </div>
-            <div className="flex items-center gap-2">
-              {coins.map((c) => (
+            <div className="flex items-center gap-2 flex-wrap">
+              {coinTabs.map((sym) => (
                 <button
-                  key={c.id}
-                  onClick={() => { setSelectedCoin(c.id); setPosition(0); setPlaying(false); }}
+                  key={sym}
+                  onClick={() => {
+                    setSelectedCoin(sym);
+                    setPosition(0);
+                    setPlaying(false);
+                  }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                    selectedCoin === c.id ? "bg-primary/20 text-primary glow-border" : "text-muted-foreground hover:text-foreground bg-muted/30"
+                    selectedCoin === sym ? "bg-primary/20 text-primary glow-border" : "text-muted-foreground hover:text-foreground bg-muted/30"
                   }`}
                 >
-                  {c.symbol}
+                  ${sym}
                 </button>
               ))}
             </div>
           </motion.div>
 
-          {/* Live stats row */}
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
               { label: "Current Hype", value: `${current.hype}%`, icon: Flame, color: current.hype === peakHype ? "text-warning" : "text-primary" },
               { label: "Mentions", value: current.mentions.toLocaleString(), icon: BarChart3, color: "text-secondary" },
               { label: "Sentiment", value: `${current.sentiment}%`, icon: TrendingUp, color: current.sentiment > 60 ? "text-success" : "text-warning" },
-              { label: "Day", value: `${position + 1} / ${data.length}`, icon: Clock, color: "text-muted-foreground" },
+              { label: "Step / Price", value: `${safePos + 1}/${data.length} (${formatPrice(current.price)})`, icon: Clock, color: "text-muted-foreground" },
             ].map((s) => (
               <div key={s.label} className="metric-card">
                 <s.icon className={`w-5 h-5 ${s.color} mb-3`} />
                 <div className="text-xs text-muted-foreground mb-1">{s.label}</div>
-                <span className={`text-2xl font-bold font-mono ${s.color}`}>{s.value}</span>
+                <span className={`text-lg font-bold font-mono ${s.color}`}>{s.value}</span>
               </div>
             ))}
           </motion.div>
 
-          {/* Main replay chart */}
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="glass rounded-2xl p-6 glow-border">
             <ResponsiveContainer width="100%" height={300}>
               <AreaChart data={visibleData}>
@@ -141,7 +200,7 @@ const Replay = () => {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 12%, 16%)" />
-                <XAxis dataKey="day" tick={{ fontSize: 10, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 10, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 10, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
                 <Tooltip content={<CustomTooltip />} />
                 <Area type="monotone" dataKey="hype" name="Hype" stroke="hsl(217, 91%, 60%)" fill="url(#rHype)" strokeWidth={2} />
@@ -149,27 +208,40 @@ const Replay = () => {
               </AreaChart>
             </ResponsiveContainer>
 
-            {/* Controls */}
             <div className="mt-4 space-y-3">
               <input
-                type="range" min={0} max={data.length - 1} value={position}
-                onChange={(e) => { setPosition(Number(e.target.value)); setPlaying(false); }}
+                type="range"
+                min={0}
+                max={Math.max(0, data.length - 1)}
+                value={safePos}
+                onChange={(e) => {
+                  setPosition(Number(e.target.value));
+                  setPlaying(false);
+                }}
                 className="w-full h-1 appearance-none bg-muted rounded-full [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary [&::-webkit-slider-thumb]:cursor-pointer"
               />
               <div className="flex items-center justify-center gap-3">
                 <Button variant="ghost" size="icon" className="w-8 h-8" onClick={() => { setPosition(0); setPlaying(false); }}>
                   <SkipBack className="w-3.5 h-3.5" />
                 </Button>
-                <Button variant="ghost" size="icon" className="w-10 h-10 glow-border rounded-full" onClick={() => { if (position >= data.length - 1) setPosition(0); setPlaying(!playing); }}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="w-10 h-10 glow-border rounded-full"
+                  onClick={() => {
+                    if (safePos >= data.length - 1) setPosition(0);
+                    setPlaying(!playing);
+                  }}
+                >
                   {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                 </Button>
-                <Button variant="ghost" size="icon" className="w-8 h-8" onClick={() => { setPosition(data.length - 1); setPlaying(false); }}>
+                <Button variant="ghost" size="icon" className="w-8 h-8" onClick={() => { setPosition(Math.max(0, data.length - 1)); setPlaying(false); }}>
                   <SkipForward className="w-3.5 h-3.5" />
                 </Button>
                 <div className="ml-4 flex items-center gap-2">
                   {[200, 400, 800].map((s) => (
-                    <button key={s} onClick={() => setSpeed(s)} className={`px-2 py-0.5 rounded text-[10px] font-mono ${speed === s ? 'bg-primary/20 text-primary' : 'text-muted-foreground'}`}>
-                      {s === 200 ? '2x' : s === 400 ? '1x' : '0.5x'}
+                    <button key={s} onClick={() => setSpeed(s)} className={`px-2 py-0.5 rounded text-[10px] font-mono ${speed === s ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>
+                      {s === 200 ? "2x" : s === 400 ? "1x" : "0.5x"}
                     </button>
                   ))}
                 </div>
@@ -177,28 +249,33 @@ const Replay = () => {
             </div>
           </motion.div>
 
-          {/* Timeline bars + events */}
           <div className="grid lg:grid-cols-2 gap-6">
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }} className="glass rounded-2xl p-6 glow-border-secondary">
-              <h3 className="text-sm font-semibold text-foreground mb-1">📊 Daily Hype Bars</h3>
-              <p className="text-xs text-muted-foreground mb-5">Visual timeline of hype intensity</p>
+              <h3 className="text-sm font-semibold text-foreground mb-1">📊 Timeline Intensity Bars</h3>
+              <p className="text-xs text-muted-foreground mb-5">Click any bar to jump to that snapshot</p>
               <div className="h-40 flex items-end gap-[3px]">
                 {data.map((d, i) => (
                   <div
                     key={i}
                     className="flex-1 rounded-t-sm transition-all duration-300 cursor-pointer relative group"
-                    onClick={() => { setPosition(i); setPlaying(false); }}
+                    onClick={() => {
+                      setPosition(i);
+                      setPlaying(false);
+                    }}
                     style={{
                       height: `${d.hype}%`,
-                      background: i <= position
-                        ? i === position ? "linear-gradient(to top, hsl(270, 70%, 60%), hsl(217, 91%, 60%))" : "linear-gradient(to top, hsl(217, 91%, 60%), hsl(270, 70%, 60%))"
-                        : "hsl(228, 12%, 14%)",
-                      opacity: i <= position ? 1 : 0.25,
-                      boxShadow: i === position ? "0 0 12px hsla(217, 91%, 60%, 0.5)" : "none",
+                      background:
+                        i <= safePos
+                          ? i === safePos
+                            ? "linear-gradient(to top, hsl(270, 70%, 60%), hsl(217, 91%, 60%))"
+                            : "linear-gradient(to top, hsl(217, 91%, 60%), hsl(270, 70%, 60%))"
+                          : "hsl(228, 12%, 14%)",
+                      opacity: i <= safePos ? 1 : 0.25,
+                      boxShadow: i === safePos ? "0 0 12px hsla(217, 91%, 60%, 0.5)" : "none",
                     }}
                   >
                     <div className="absolute -top-7 left-1/2 -translate-x-1/2 glass-strong rounded px-1.5 py-0.5 text-[9px] text-foreground opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10">
-                      Day {i + 1}: {d.hype}%
+                      {d.label}: {d.hype}%
                     </div>
                   </div>
                 ))}
@@ -206,19 +283,32 @@ const Replay = () => {
             </motion.div>
 
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="glass rounded-2xl p-6 glow-border">
-              <h3 className="text-sm font-semibold text-foreground mb-1">📌 Key Events</h3>
-              <p className="text-xs text-muted-foreground mb-5">Significant moments in this cycle</p>
+              <h3 className="text-sm font-semibold text-foreground mb-1">📌 Catalyst Events ({selectedCoin})</h3>
+              <p className="text-xs text-muted-foreground mb-5">Recorded market & social triggers from database</p>
               <div className="space-y-3">
-                {events.map((e, i) => (
-                  <div
-                    key={i}
-                    className={`flex items-center gap-3 p-3 rounded-xl border border-border transition-all ${e.day <= position + 1 ? 'opacity-100' : 'opacity-30'}`}
-                  >
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${eventColors[e.type]}`}>Day {e.day}</span>
-                    <span className="text-xs text-foreground flex-1">{e.label}</span>
-                    <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${eventColors[e.type]}`}>{e.type}</span>
+                {events.length === 0 ? (
+                  <div className="text-xs text-muted-foreground rounded-xl border border-border/60 p-4">
+                    No recorded catalyst events yet for ${selectedCoin}. Switch to DOGE, PEPE, or WIF to inspect recorded triggers.
                   </div>
-                ))}
+                ) : (
+                  events.map((e) => (
+                    <div
+                      key={e.id}
+                      className="flex items-center gap-3 p-3 rounded-xl border border-border transition-all"
+                    >
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${eventColors[e.event_type] || "bg-primary text-primary-foreground"}`}>
+                        Impact {e.impact_score}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs text-foreground">{e.description}</div>
+                        <div className="text-[10px] text-muted-foreground mt-0.5">
+                          {new Date(e.occurred_at).toLocaleString()}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground">{e.event_type}</span>
+                    </div>
+                  ))
+                )}
               </div>
             </motion.div>
           </div>

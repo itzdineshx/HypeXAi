@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Play, Pause, SkipBack, SkipForward } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fetchJson } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 
 const fallbackData = [20, 28, 25, 35, 50, 85, 95, 80, 60, 45, 38, 55, 72, 90, 65, 48, 52, 70, 62, 40];
 
@@ -21,6 +22,7 @@ const normalizeMentionsToPercent = (values: number[]) => {
 const fallbackLabels = ["Day 1", "", "", "", "Day 5", "", "", "", "", "Day 10", "", "", "", "", "Day 15", "", "", "", "", "Day 20"];
 
 const HypeReplay = () => {
+  const { tickCount } = useRealtime();
   const [data, setData] = useState(fallbackData);
   const [labels, setLabels] = useState(fallbackLabels);
   const [playing, setPlaying] = useState(false);
@@ -55,7 +57,7 @@ const HypeReplay = () => {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [tickCount]);
 
   useEffect(() => {
     if (playing) {

@@ -7,6 +7,7 @@ from app.db.session import get_next_sequence
 
 def seed_database(db: Database) -> None:
     if db["coins"].count_documents({}) > 0:
+        _ensure_rich_influencers(db)
         return
 
     coins = [
@@ -131,3 +132,30 @@ def seed_database(db: Database) -> None:
         {"id": 3, "coin_symbol": "WIF", "event_type": "sentiment-shift", "description": "Sentiment shifted from bearish to neutral", "impact_score": 63, "occurred_at": now - timedelta(hours=5)},
     ]
     db["replay_events"].insert_many(replay_events)
+    _ensure_rich_influencers(db)
+
+
+def _ensure_rich_influencers(db: Database) -> None:
+    extra_influencers = [
+        {"id": 1, "handle": "CryptoKing", "name": "Crypto King", "followers": 2300000, "trust_score": 88, "impact_score": 94, "posts_24h": 42, "category": "analyst"},
+        {"id": 2, "handle": "WhaleAlert", "name": "Whale Alert", "followers": 1800000, "trust_score": 82, "impact_score": 88, "posts_24h": 201, "category": "analytics"},
+        {"id": 3, "handle": "AlphaLeaks", "name": "Alpha Leaks", "followers": 920000, "trust_score": 77, "impact_score": 81, "posts_24h": 57, "category": "news"},
+        {"id": 4, "handle": "DegenTrader", "name": "Degen Trader", "followers": 890000, "trust_score": 66, "impact_score": 72, "posts_24h": 89, "category": "trader"},
+        {"id": 5, "handle": "MemeHunter", "name": "Meme Hunter", "followers": 340000, "trust_score": 44, "impact_score": 65, "posts_24h": 56, "category": "meme"},
+        {"id": 6, "handle": "PumpScanner", "name": "Pump Scanner", "followers": 250000, "trust_score": 28, "impact_score": 49, "posts_24h": 98, "category": "botwatch"},
+        {"id": 7, "handle": "MemeOracle", "name": "Meme Oracle", "followers": 470000, "trust_score": 58, "impact_score": 66, "posts_24h": 113, "category": "signals"},
+        {"id": 8, "handle": "ChainPulse", "name": "Chain Pulse", "followers": 710000, "trust_score": 63, "impact_score": 71, "posts_24h": 126, "category": "onchain"},
+        {"id": 9, "handle": "RiskHunter", "name": "Risk Hunter", "followers": 190000, "trust_score": 22, "impact_score": 43, "posts_24h": 74, "category": "alerts"},
+    ]
+    for inf in extra_influencers:
+        db["influencers"].update_one({"handle": inf["handle"]}, {"$set": inf}, upsert=True)
+        for metric, value in [
+            ("reach", min(99, max(20, int(round(inf["followers"] / 25000))))),
+            ("trust", inf["trust_score"]),
+            ("activity", min(99, max(20, int(round(inf["posts_24h"] / 2.2))))),
+        ]:
+            existing = db["influence_metrics"].find_one({"influencer_handle": inf["handle"], "metric": metric})
+            if not existing:
+                db["influence_metrics"].insert_one(
+                    {"influencer_handle": inf["handle"], "metric": metric, "value": value}
+                )

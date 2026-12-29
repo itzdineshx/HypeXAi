@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { fetchJson } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 
 const fallbackData = [
   { time: "00:00", mentions: 120, sentiment: 65 },
@@ -20,7 +21,8 @@ type TrendPoint = {
   sentiment: number;
 };
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+type TooltipEntry = { name?: string; value?: number | string; color?: string };
+const CustomTooltip = ({ active, payload, label }: { active?: boolean; payload?: TooltipEntry[]; label?: string }) => {
   if (!active || !payload) return null;
   return (
     <div className="glass-strong rounded-lg p-3 text-xs space-y-1">
@@ -31,15 +33,26 @@ const CustomTooltip = ({ active, payload, label }: any) => {
   );
 };
 
-const TrendChart = () => {
-  const [data, setData] = useState(fallbackData);
+const limitByFilter: Record<string, number> = {
+  "1h": 12,
+  "6h": 20,
+  "24h": 30,
+  "7d": 60,
+};
+
+const TrendChart = ({ symbol = "DOGE", timeFilter = "24h" }: { symbol?: string; timeFilter?: string }) => {
+  const { snapshot, tickCount } = useRealtime();
+  const [fetchedData, setFetchedData] = useState(fallbackData);
+  const limit = limitByFilter[timeFilter] || 24;
 
   useEffect(() => {
     let mounted = true;
 
     const load = async () => {
       try {
-        const payload = await fetchJson<TrendPoint[]>("/dashboard/trend-chart?symbol=DOGE&limit=20");
+        const payload = await fetchJson<TrendPoint[]>(
+          `/dashboard/trend-chart?symbol=${encodeURIComponent(symbol)}&limit=${limit}`
+        );
         if (!mounted || payload.length === 0) return;
 
         const mapped = payload
@@ -51,7 +64,7 @@ const TrendChart = () => {
             sentiment: point.sentiment,
           }));
 
-        setData(mapped);
+        setFetchedData(mapped);
       } catch {
         // Keep fallback chart when backend is unavailable.
       }
@@ -62,14 +75,28 @@ const TrendChart = () => {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [symbol, limit, tickCount]);
+
+  const data = useMemo(() => {
+    if (symbol.toUpperCase() === "DOGE" && snapshot?.trend_points && snapshot.trend_points.length > 0 && timeFilter === "24h") {
+      return snapshot.trend_points
+        .slice()
+        .reverse()
+        .map((point) => ({
+          time: new Date(point.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          mentions: point.mentions,
+          sentiment: point.sentiment,
+        }));
+    }
+    return fetchedData;
+  }, [symbol, snapshot, timeFilter, fetchedData]);
 
   return (
     <div className="glass rounded-2xl p-6 glow-border">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h3 className="text-sm font-semibold text-foreground">Trend Analytics</h3>
-          <p className="text-xs text-muted-foreground mt-0.5">Mentions & sentiment over time</p>
+          <h3 className="text-sm font-semibold text-foreground">Trend Analytics ({symbol.toUpperCase()})</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">Live mentions & sentiment over {timeFilter}</p>
         </div>
         <div className="flex items-center gap-4 text-xs">
           <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-primary" />Mentions</span>

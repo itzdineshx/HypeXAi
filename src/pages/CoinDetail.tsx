@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ArrowLeft, TrendingUp, TrendingDown, Activity, ShieldCheck, AlertTriangle, Zap, ExternalLink, Users, MessageSquare, BarChart3, Clock } from "lucide-react";
+import { ArrowLeft, TrendingUp, TrendingDown, Activity, ShieldCheck, AlertTriangle, Zap, ExternalLink, Users, MessageSquare, BarChart3, Clock, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, BarChart, Bar, PieChart, Pie, Cell } from "recharts";
+import { useRealtime } from "@/lib/realtime";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api/v1";
 
@@ -28,7 +29,15 @@ const supportsRealtimeEndpoint = async (): Promise<boolean> => {
 };
 
 type DexPair = {
+  chain_id?: string | null;
+  dex_id?: string | null;
   url?: string | null;
+  price_usd?: number | null;
+  price_change_h24?: number | null;
+  liquidity_usd?: number | null;
+  volume_h24?: number | null;
+  base_symbol?: string | null;
+  quote_symbol?: string | null;
 };
 
 type DexLink = {
@@ -58,10 +67,25 @@ type CoinDetailResponse = {
   prediction_confidence: number;
   risk_level: string;
   dex_pair?: DexPair | null;
+  top_pairs?: DexPair[];
   dex_profile?: DexProfile | null;
   emoji?: string;
   market_emoji?: string;
   price_source?: string;
+};
+
+type TrendPointApi = {
+  ts: string;
+  mentions: number;
+  sentiment: number;
+  price: number;
+};
+
+type SocialPostApi = {
+  source: string;
+  coin_symbol: string;
+  engagement_score: number;
+  sentiment_compound: number;
 };
 
 type CoinInfluencer = {
@@ -170,12 +194,13 @@ const alertColors: Record<string, string> = {
   info: "border-primary/30 bg-primary/5 text-primary",
 };
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+type TooltipEntry = { name?: string; value?: number | string };
+const CustomTooltip = ({ active, payload, label }: { active?: boolean; payload?: TooltipEntry[]; label?: string }) => {
   if (!active || !payload) return null;
   return (
     <div className="glass-strong rounded-lg p-3 text-xs space-y-1">
       <div className="font-semibold text-foreground">{label}</div>
-      {payload.map((p: any, i: number) => (
+      {payload.map((p, i) => (
         <div key={i} className="text-muted-foreground">{p.name}: {typeof p.value === 'number' && p.value < 1 ? `$${p.value}` : p.value?.toLocaleString()}</div>
       ))}
     </div>
@@ -198,10 +223,14 @@ const ScoreRing = ({ value, size = 80, strokeWidth = 6, color }: { value: number
 const CoinDetail = () => {
   const { coinId } = useParams();
   const symbol = (coinId || "DOGE").toUpperCase();
+  const { tickCount, refreshNow, isRefreshing } = useRealtime();
 
   const [coinDetails, setCoinDetails] = useState<CoinDetailResponse | null>(null);
   const [coinInfluencers, setCoinInfluencers] = useState(topInfluencers);
   const [coinAlerts, setCoinAlerts] = useState(recentAlerts);
+  const [livePriceHistory, setLivePriceHistory] = useState(priceHistory);
+  const [liveSentimentPie, setLiveSentimentPie] = useState(sentimentBreakdown);
+  const [liveSocialVolume, setLiveSocialVolume] = useState(socialVolume);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -209,7 +238,6 @@ const CoinDetail = () => {
     let mounted = true;
 
     const fetchCoinData = async () => {
-      setIsLoading(true);
       setErrorMessage(null);
 
       try {
@@ -224,10 +252,12 @@ const CoinDetail = () => {
           return fetch(`${API_BASE_URL}/coins/${symbol}`);
         };
 
-        const [detailsRes, influencersRes, alertsRes] = await Promise.all([
+        const [detailsRes, influencersRes, alertsRes, trendRes, socialRes] = await Promise.all([
           detailsRequest(),
           fetch(`${API_BASE_URL}/coins/${symbol}/influencers`),
           fetch(`${API_BASE_URL}/coins/${symbol}/alerts`),
+          fetch(`${API_BASE_URL}/dashboard/trend-chart?symbol=${encodeURIComponent(symbol)}&limit=24`),
+          fetch(`${API_BASE_URL}/social/posts?limit=300`),
         ]);
 
         if (!detailsRes.ok) {
@@ -238,6 +268,52 @@ const CoinDetail = () => {
 
         if (mounted) {
           setCoinDetails(detailsPayload);
+        }
+
+        if (trendRes.ok) {
+          const trendPayload = (await trendRes.json()) as TrendPointApi[];
+          if (mounted && trendPayload.length > 0) {
+            setLivePriceHistory(
+              trendPayload
+                .slice()
+                .reverse()
+                .map((p) => ({
+                  time: new Date(p.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                  price: p.price,
+                  mentions: p.mentions,
+                }))
+            );
+          }
+        }
+
+        if (socialRes.ok) {
+          const socialPayload = (await socialRes.json()) as SocialPostApi[];
+          const matching = socialPayload.filter((p) => (p.coin_symbol || "").toUpperCase() === symbol);
+          const sample = matching.length > 0 ? matching : socialPayload;
+          if (mounted && sample.length > 0) {
+            let bull = 0;
+            let neut = 0;
+            let bear = 0;
+            const byPlatform = new Map<string, number>();
+            for (const p of sample) {
+              if (p.sentiment_compound >= 0.05) bull += 1;
+              else if (p.sentiment_compound <= -0.05) bear += 1;
+              else neut += 1;
+              const src = (p.source || "other").toLowerCase();
+              const label = src === "twitter" ? "Twitter" : src.charAt(0).toUpperCase() + src.slice(1);
+              byPlatform.set(label, (byPlatform.get(label) || 0) + 1);
+            }
+            const total = bull + neut + bear;
+            const bullPct = Math.round((bull / total) * 100);
+            const neutPct = Math.round((neut / total) * 100);
+            setLiveSentimentPie([
+              { name: "Bullish", value: bullPct, color: "hsl(142, 71%, 45%)" },
+              { name: "Neutral", value: neutPct, color: "hsl(215, 20%, 55%)" },
+              { name: "Bearish", value: Math.max(0, 100 - bullPct - neutPct), color: "hsl(0, 72%, 51%)" },
+            ]);
+            const volBars = Array.from(byPlatform.entries()).map(([platform, volume]) => ({ platform, volume }));
+            if (volBars.length > 0) setLiveSocialVolume(volBars);
+          }
         }
 
         if (influencersRes.ok) {
@@ -285,7 +361,7 @@ const CoinDetail = () => {
     return () => {
       mounted = false;
     };
-  }, [symbol]);
+  }, [symbol, tickCount]);
 
   const activeCoin = coinDetails || fallbackCoin;
 
@@ -336,6 +412,16 @@ const CoinDetail = () => {
           </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-xs gap-1"
+            disabled={isRefreshing}
+            onClick={() => void refreshNow(false)}
+          >
+            <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin text-primary" : ""}`} />
+            Sync Live
+          </Button>
           <Button
             variant="ghost"
             size="sm"
@@ -404,7 +490,7 @@ const CoinDetail = () => {
             </div>
           </div>
           <ResponsiveContainer width="100%" height={280}>
-            <AreaChart data={priceHistory}>
+            <AreaChart data={livePriceHistory}>
               <defs>
                 <linearGradient id="priceGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="hsl(217, 91%, 60%)" stopOpacity={0.3} />
@@ -433,13 +519,13 @@ const CoinDetail = () => {
             <p className="text-xs text-muted-foreground mb-4">Community mood analysis</p>
             <div className="flex items-center justify-center">
               <PieChart width={180} height={180}>
-                <Pie data={sentimentBreakdown} cx={90} cy={90} innerRadius={50} outerRadius={80} paddingAngle={4} dataKey="value">
-                  {sentimentBreakdown.map((entry, i) => <Cell key={i} fill={entry.color} stroke="none" />)}
+                <Pie data={liveSentimentPie} cx={90} cy={90} innerRadius={50} outerRadius={80} paddingAngle={4} dataKey="value">
+                  {liveSentimentPie.map((entry, i) => <Cell key={i} fill={entry.color} stroke="none" />)}
                 </Pie>
               </PieChart>
             </div>
             <div className="flex justify-center gap-4 mt-3">
-              {sentimentBreakdown.map((s) => (
+              {liveSentimentPie.map((s) => (
                 <div key={s.name} className="flex items-center gap-1.5 text-xs">
                   <div className="w-2 h-2 rounded-full" style={{ background: s.color }} />
                   <span className="text-muted-foreground">{s.name} {s.value}%</span>
@@ -451,9 +537,9 @@ const CoinDetail = () => {
           {/* Social volume bars */}
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }} className="glass rounded-2xl p-6 glow-border">
             <h3 className="text-sm font-semibold text-foreground mb-1">Social Volume</h3>
-            <p className="text-xs text-muted-foreground mb-4">Mentions by platform (24h)</p>
+            <p className="text-xs text-muted-foreground mb-4">Mentions by platform</p>
             <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={socialVolume} layout="vertical">
+              <BarChart data={liveSocialVolume} layout="vertical">
                 <XAxis type="number" tick={{ fontSize: 10, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
                 <YAxis type="category" dataKey="platform" tick={{ fontSize: 11, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} width={70} />
                 <Tooltip content={<CustomTooltip />} />

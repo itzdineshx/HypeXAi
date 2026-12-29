@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Activity, ShieldCheck, AlertTriangle, TrendingUp, TrendingDown } from "lucide-react";
 import { fetchJson } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 
 type TrendingCoin = {
   symbol: string;
+  name?: string;
   hype_score: number;
   trust_score: number;
   risk_level: string;
@@ -20,17 +22,19 @@ const fallbackCoin: TrendingCoin = {
   prediction_confidence: 73,
 };
 
-const MetricCards = () => {
-  const [coin, setCoin] = useState<TrendingCoin>(fallbackCoin);
+const MetricCards = ({ search = "" }: { search?: string }) => {
+  const { snapshot } = useRealtime();
+  const [fetchedCoin, setFetchedCoin] = useState<TrendingCoin>(fallbackCoin);
 
   useEffect(() => {
+    if (snapshot?.trending && snapshot.trending.length > 0) return;
     let mounted = true;
 
     const load = async () => {
       try {
         const trending = await fetchJson<TrendingCoin[]>("/dashboard/trending?limit=1");
         if (mounted && trending.length > 0) {
-          setCoin(trending[0]);
+          setFetchedCoin(trending[0]);
         }
       } catch {
         // Keep fallback values when the backend cannot be reached.
@@ -42,7 +46,21 @@ const MetricCards = () => {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [snapshot]);
+
+  const coin = useMemo(() => {
+    const liveList = snapshot?.trending || [];
+    if (liveList.length === 0) return fetchedCoin;
+    const term = search.trim().toLowerCase();
+    if (!term) return liveList[0];
+    return (
+      liveList.find(
+        (item) =>
+          item.symbol.toLowerCase().includes(term) ||
+          item.name.toLowerCase().includes(term)
+      ) || liveList[0]
+    );
+  }, [snapshot, fetchedCoin, search]);
 
   const predictionUp = coin.prediction.toLowerCase() === "up";
   const riskRing = coin.risk_level === "Low" ? 25 : coin.risk_level === "Medium" ? 55 : coin.risk_level === "High" ? 75 : 90;
@@ -51,7 +69,7 @@ const MetricCards = () => {
   const metrics = useMemo(
     () => [
       {
-        label: "Hype Score",
+        label: `Hype Score (${coin.symbol})`,
         value: `${coin.hype_score}`,
         suffix: "/100",
         icon: Activity,
@@ -90,7 +108,6 @@ const MetricCards = () => {
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
       {metrics.map((m) => (
         <div key={m.label} className="metric-card relative overflow-hidden group">
-          {/* Subtle background ring */}
           <svg className="absolute top-3 right-3 w-12 h-12 -rotate-90 opacity-30 group-hover:opacity-60 transition-opacity" viewBox="0 0 36 36">
             <circle cx="18" cy="18" r="15.5" fill="none" stroke="hsl(var(--muted))" strokeWidth="2" />
             <circle

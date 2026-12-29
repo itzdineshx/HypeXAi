@@ -12,3 +12,6 @@ class HealthResponse(BaseModel):
     service: str
     environment: str
     timestamp: datetime
+    storage_backend: str = Field(default="sqlite")
+    realtime_running: bool = Field(default=False)
+    realtime_ticks: int = Field(default=0)

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { TrendingUp, TrendingDown, ChevronRight } from "lucide-react";
 import { fetchJson, formatPercent, formatPrice } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 
 type TrendingCoin = {
   symbol: string;
@@ -31,29 +32,20 @@ const fallbackCoins: CoinRow[] = [
   { id: "BONK", name: "Bonk", symbol: "$BONK", price: "$0.0000312", change: "-15.3%", hype: 71, trust: 23, up: false },
 ];
 
-const TrendingCoins = () => {
-  const [coins, setCoins] = useState<CoinRow[]>(fallbackCoins);
+const TrendingCoins = ({ search = "" }: { search?: string }) => {
+  const { snapshot } = useRealtime();
+  const [fetchedCoins, setFetchedCoins] = useState<TrendingCoin[]>([]);
 
   useEffect(() => {
+    if (snapshot?.trending && snapshot.trending.length > 0) return;
     let mounted = true;
 
     const load = async () => {
       try {
-        const payload = await fetchJson<TrendingCoin[]>("/dashboard/trending?limit=10");
-        if (!mounted || payload.length === 0) return;
-
-        setCoins(
-          payload.map((coin) => ({
-            id: coin.symbol,
-            name: coin.name,
-            symbol: `$${coin.symbol}`,
-            price: formatPrice(coin.price),
-            change: formatPercent(coin.change_24h),
-            hype: coin.hype_score,
-            trust: coin.trust_score,
-            up: coin.change_24h >= 0,
-          }))
-        );
+        const payload = await fetchJson<TrendingCoin[]>("/dashboard/trending?limit=12");
+        if (mounted && payload.length > 0) {
+          setFetchedCoins(payload);
+        }
       } catch {
         // Keep fallback rows when backend is not available.
       }
@@ -64,15 +56,42 @@ const TrendingCoins = () => {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [snapshot]);
+
+  const coins = useMemo<CoinRow[]>(() => {
+    const raw = snapshot?.trending?.length ? snapshot.trending : fetchedCoins;
+    if (raw.length === 0) {
+      const term = search.trim().toLowerCase();
+      return term
+        ? fallbackCoins.filter((c) => c.name.toLowerCase().includes(term) || c.id.toLowerCase().includes(term))
+        : fallbackCoins;
+    }
+
+    const term = search.trim().toLowerCase();
+    const filtered = term
+      ? raw.filter((c) => c.symbol.toLowerCase().includes(term) || c.name.toLowerCase().includes(term))
+      : raw;
+
+    return filtered.map((coin) => ({
+      id: coin.symbol,
+      name: coin.name,
+      symbol: `$${coin.symbol}`,
+      price: formatPrice(coin.price),
+      change: formatPercent(coin.change_24h),
+      hype: coin.hype_score,
+      trust: coin.trust_score,
+      up: coin.change_24h >= 0,
+    }));
+  }, [snapshot, fetchedCoins, search]);
 
   return (
     <div className="glass rounded-2xl p-6 glow-border">
       <div className="flex items-center justify-between mb-5">
         <div>
           <h3 className="text-sm font-semibold text-foreground">🔥 Trending Coins</h3>
-          <p className="text-xs text-muted-foreground mt-0.5">Click any coin for deep-dive analytics</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Live DEX & social ranking — click any coin for deep-dive analytics</p>
         </div>
+        <span className="text-xs font-mono text-muted-foreground">{coins.length} shown</span>
       </div>
 
       <div className="overflow-x-auto">

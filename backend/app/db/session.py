@@ -6,25 +6,61 @@ from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
 from app.core.config import get_settings
+from app.db.sqlite_compat import LocalSQLiteDatabase
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
 mongo_client = MongoClient(
     settings.mongodb_uri,
-    serverSelectionTimeoutMS=10000,
-    connectTimeoutMS=10000,
-    socketTimeoutMS=10000,
+    serverSelectionTimeoutMS=2500,
+    connectTimeoutMS=2500,
+    socketTimeoutMS=5000,
 )
 mongo_db = mongo_client[settings.mongodb_db_name]
+_sqlite_db: LocalSQLiteDatabase | None = None
+_active_backend: str = "uninitialized"
 
 
-def SessionLocal() -> Database:
-    return mongo_db
+def _get_sqlite_db() -> LocalSQLiteDatabase:
+    global _sqlite_db
+    if _sqlite_db is None:
+        _sqlite_db = LocalSQLiteDatabase(settings.sqlite_db_path)
+    return _sqlite_db
 
 
-def get_db() -> Generator[Database, None, None]:
-    yield mongo_db
+def resolve_active_db() -> Database | LocalSQLiteDatabase:
+    global _active_backend
+    if _active_backend == "mongo":
+        return mongo_db
+    if _active_backend == "sqlite":
+        return _get_sqlite_db()
+
+    if ping_db(raise_on_error=False):
+        _active_backend = "mongo"
+        logger.info("Connected to MongoDB database '%s'", settings.mongodb_db_name)
+        return mongo_db
+
+    _active_backend = "sqlite"
+    logger.warning(
+        "MongoDB unavailable at '%s'; using local SQLite database '%s'",
+        settings.mongodb_uri,
+        settings.sqlite_db_path,
+    )
+    return _get_sqlite_db()
+
+
+def get_storage_backend() -> str:
+    resolve_active_db()
+    return _active_backend
+
+
+def SessionLocal() -> Database | LocalSQLiteDatabase:
+    return resolve_active_db()
+
+
+def get_db() -> Generator[Database | LocalSQLiteDatabase, None, None]:
+    yield resolve_active_db()
 
 
 def ping_db(*, raise_on_error: bool = True) -> bool:
@@ -40,10 +76,13 @@ def ping_db(*, raise_on_error: bool = True) -> bool:
 
 def close_mongo_client() -> None:
     mongo_client.close()
+    if _sqlite_db is not None:
+        _sqlite_db.close()
 
 
 def get_next_sequence(name: str) -> int:
-    counter = mongo_db["counters"].find_one_and_update(
+    db = resolve_active_db()
+    counter = db["counters"].find_one_and_update(
         {"_id": name},
         {"$inc": {"seq": 1}},
         upsert=True,
@@ -52,7 +91,7 @@ def get_next_sequence(name: str) -> int:
     return int(counter["seq"])
 
 
-def ensure_indexes(db: Database) -> None:
+def ensure_indexes(db: Database | LocalSQLiteDatabase) -> None:
     db["coins"].create_index([("symbol", ASCENDING)], unique=True)
     db["alerts"].create_index([("id", ASCENDING)], unique=True)
     db["alerts"].create_index([("coin_symbol", ASCENDING), ("created_at", ASCENDING)])

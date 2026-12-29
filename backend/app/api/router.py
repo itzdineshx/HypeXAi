@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.routes import alerts, coins, dashboard, health, influence, models, replay, social
+from app.api.routes import alerts, coins, dashboard, health, influence, models, realtime, replay, social
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["health"])
@@ -11,3 +11,4 @@ api_router.include_router(influence.router, prefix="/influence", tags=["influenc
 api_router.include_router(social.router, prefix="/social", tags=["social"])
 api_router.include_router(models.router, prefix="/models", tags=["models"])
 api_router.include_router(replay.router, prefix="/replay", tags=["replay"])
+api_router.include_router(realtime.router, tags=["realtime"])

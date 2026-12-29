@@ -14,7 +14,16 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     mongodb_uri: str = "mongodb://localhost:27017"
     mongodb_db_name: str = "hype_navigator"
-    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:8080", "http://127.0.0.1:8080"]
+    sqlite_db_path: str = "../hype_navigator.db"
+    realtime_interval_seconds: int = 15
+    cors_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ]
     reddit_client_id: str | None = None
     reddit_client_secret: str | None = None
     reddit_user_agent: str = "HypeNavigator/1.0"
@@ -76,7 +85,7 @@ class Settings(BaseSettings):
             return [item.strip() for item in raw.split(",") if item.strip()]
         return value
 
-    @field_validator("twitter_accounts_db", "social_csv_dir", mode="before")
+    @field_validator("twitter_accounts_db", "social_csv_dir", "sqlite_db_path", mode="before")
     @classmethod
     def normalize_backend_paths(cls, value: object) -> object:
         if not isinstance(value, str):

@@ -6,6 +6,7 @@ from pymongo.database import Database
 
 from app.db.session import get_db, get_next_sequence
 from app.schemas import AlertCreate, AlertOut, AlertStatusUpdate
+from app.services.realtime_engine import realtime_hub
 
 router = APIRouter()
 
@@ -28,7 +29,7 @@ def list_alerts(
 
 
 @router.post("", response_model=AlertOut, status_code=201)
-def create_alert(payload: AlertCreate, db: Database = Depends(get_db)) -> AlertOut:
+async def create_alert(payload: AlertCreate, db: Database = Depends(get_db)) -> AlertOut:
     alert = {
         "id": get_next_sequence("alerts"),
         "type": payload.type,
@@ -40,15 +41,17 @@ def create_alert(payload: AlertCreate, db: Database = Depends(get_db)) -> AlertO
         "created_at": datetime.utcnow(),
     }
     db["alerts"].insert_one(alert)
+    await realtime_hub.broadcast(event="alert_created")
     return AlertOut(**alert)
 
 
 @router.patch("/{alert_id}/status", response_model=AlertOut)
-def update_alert_status(alert_id: int, payload: AlertStatusUpdate, db: Database = Depends(get_db)) -> AlertOut:
+async def update_alert_status(alert_id: int, payload: AlertStatusUpdate, db: Database = Depends(get_db)) -> AlertOut:
     alert = db["alerts"].find_one({"id": alert_id}, {"_id": 0})
     if not alert:
         raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
 
     db["alerts"].update_one({"id": alert_id}, {"$set": {"status": payload.status}})
     alert["status"] = payload.status
+    await realtime_hub.broadcast(event="alert_updated")
     return AlertOut(**alert)
