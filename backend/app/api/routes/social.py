@@ -4,6 +4,7 @@ from pymongo.database import Database
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.schemas import SocialFetchRequest, SocialFetchResponse, SocialPostOut
+from app.services.realtime_engine import realtime_hub
 from app.services.social_ingestion import fetch_and_store_social_data, list_social_posts
 
 router = APIRouter()
@@ -13,6 +14,7 @@ router = APIRouter()
 async def fetch_social_data(payload: SocialFetchRequest, db: Database = Depends(get_db)) -> SocialFetchResponse:
     settings = get_settings()
     result = await fetch_and_store_social_data(db=db, settings=settings, payload=payload)
+    await realtime_hub.broadcast(event="social_fetched")
     return result.response
 
 

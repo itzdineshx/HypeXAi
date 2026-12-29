@@ -47,6 +47,72 @@ def _load_anomaly_model() -> Any | None:
     return _anomaly_model
 
 
+def compute_coin_scores(
+    live_change: float,
+    live_volume: float,
+    live_mcap: float,
+    liquidity: float,
+    social_docs: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute live hype, sentiment, trust, prediction, and risk from DEX + social signals."""
+    avg_compound = (
+        sum(float(p.get("sentiment_compound") or 0.0) for p in social_docs) / len(social_docs)
+        if social_docs
+        else math.tanh(live_change / 18.0)
+    )
+    momentum_component = math.tanh(live_change / 15.0)
+    blended_sentiment = (avg_compound * 0.45) + (momentum_component * 0.55)
+    sentiment_score = int(round(_clamp((blended_sentiment + 1.0) * 50.0, 5, 98)))
+
+    vol_ratio = math.log10(max(live_volume, 1000.0))
+    mentions_now = int(round(_clamp(80 + len(social_docs) * 14 + vol_ratio * 22 + abs(live_change) * 4.5, 40, 2500)))
+    hype_score = int(
+        round(
+            _clamp(
+                sentiment_score * 0.45
+                + min(100.0, vol_ratio * 10.2) * 0.35
+                + min(100.0, abs(live_change) * 2.5) * 0.20,
+                12,
+                99,
+            )
+        )
+    )
+
+    liq_bonus = min(22.0, math.log10(max(liquidity, 10.0)) * 3.1)
+    cap_bonus = min(18.0, math.log10(max(live_mcap, 10.0)) * 1.6)
+    vol_penalty = max(0.0, abs(live_change) - 18.0) * 0.9
+    trust_score = int(round(_clamp(48.0 + liq_bonus + cap_bonus - vol_penalty, 15, 96)))
+
+    if trust_score >= 75 and abs(live_change) < 12:
+        risk_level = "Low"
+    elif trust_score >= 55 and abs(live_change) < 25:
+        risk_level = "Medium"
+    elif trust_score >= 35:
+        risk_level = "High"
+    else:
+        risk_level = "Critical"
+
+    if blended_sentiment > 0.08:
+        prediction = "Up"
+    elif blended_sentiment < -0.08:
+        prediction = "Down"
+    else:
+        prediction = "Sideways"
+    prediction_confidence = int(
+        round(_clamp(52 + abs(blended_sentiment) * 38 + min(10.0, abs(live_change) * 0.4), 50, 96))
+    )
+
+    return {
+        "mentions_now": mentions_now,
+        "hype_score": hype_score,
+        "trust_score": trust_score,
+        "sentiment_score": sentiment_score,
+        "prediction": prediction,
+        "prediction_confidence": prediction_confidence,
+        "risk_level": risk_level,
+    }
+
+
 def _serialize_dt(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat()
@@ -381,40 +447,20 @@ class RealtimeHub:
 
                     # Recompute live hype, sentiment, trust & prediction scores from DEX + social signals.
                     social_docs = list(db["social_posts"].find({"coin_symbol": symbol}, {"_id": 0}).sort("created_at", DESCENDING).limit(25))
-                    avg_compound = (
-                        sum(float(p.get("sentiment_compound") or 0.0) for p in social_docs) / len(social_docs)
-                        if social_docs
-                        else math.tanh(live_change / 18.0)
+                    scored = compute_coin_scores(
+                        live_change=live_change,
+                        live_volume=live_volume,
+                        live_mcap=live_mcap,
+                        liquidity=liquidity,
+                        social_docs=social_docs,
                     )
-                    momentum_component = math.tanh(live_change / 15.0)
-                    blended_sentiment = (avg_compound * 0.45) + (momentum_component * 0.55)
-                    sentiment_score = int(round(_clamp((blended_sentiment + 1.0) * 50.0, 5, 98)))
-
-                    vol_ratio = math.log10(max(live_volume, 1000.0))
-                    mentions_now = int(round(_clamp(80 + len(social_docs) * 14 + vol_ratio * 22 + abs(live_change) * 4.5, 40, 2500)))
-                    hype_score = int(round(_clamp(sentiment_score * 0.45 + min(100.0, vol_ratio * 10.2) * 0.35 + min(100.0, abs(live_change) * 2.5) * 0.20, 12, 99)))
-
-                    liq_bonus = min(22.0, math.log10(max(liquidity, 10.0)) * 3.1)
-                    cap_bonus = min(18.0, math.log10(max(live_mcap, 10.0)) * 1.6)
-                    vol_penalty = max(0.0, abs(live_change) - 18.0) * 0.9
-                    trust_score = int(round(_clamp(48.0 + liq_bonus + cap_bonus - vol_penalty, 15, 96)))
-
-                    if trust_score >= 75 and abs(live_change) < 12:
-                        risk_level = "Low"
-                    elif trust_score >= 55 and abs(live_change) < 25:
-                        risk_level = "Medium"
-                    elif trust_score >= 35:
-                        risk_level = "High"
-                    else:
-                        risk_level = "Critical"
-
-                    if blended_sentiment > 0.08:
-                        prediction = "Up"
-                    elif blended_sentiment < -0.08:
-                        prediction = "Down"
-                    else:
-                        prediction = "Sideways"
-                    prediction_confidence = int(round(_clamp(52 + abs(blended_sentiment) * 38 + min(10.0, abs(live_change) * 0.4), 50, 96)))
+                    mentions_now = int(scored["mentions_now"])
+                    hype_score = int(scored["hype_score"])
+                    trust_score = int(scored["trust_score"])
+                    sentiment_score = int(scored["sentiment_score"])
+                    prediction = str(scored["prediction"])
+                    prediction_confidence = int(scored["prediction_confidence"])
+                    risk_level = str(scored["risk_level"])
 
                     db["coins"].update_one(
                         {"symbol": symbol},

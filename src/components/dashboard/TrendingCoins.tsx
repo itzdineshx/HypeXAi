@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { TrendingUp, TrendingDown, ChevronRight } from "lucide-react";
-import { fetchJson, formatPercent, formatPrice } from "@/lib/api";
+import { Link, useNavigate } from "react-router-dom";
+import { TrendingUp, TrendingDown, ChevronRight, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/sonner";
+import { fetchJson, formatPercent, formatPrice, postJson } from "@/lib/api";
 import { useRealtime } from "@/lib/realtime";
 
 type TrendingCoin = {
@@ -33,8 +36,31 @@ const fallbackCoins: CoinRow[] = [
 ];
 
 const TrendingCoins = ({ search = "" }: { search?: string }) => {
+  const navigate = useNavigate();
   const { snapshot } = useRealtime();
   const [fetchedCoins, setFetchedCoins] = useState<TrendingCoin[]>([]);
+  const [trackSymbol, setTrackSymbol] = useState("");
+  const [tracking, setTracking] = useState(false);
+
+  const handleTrackCoin = async () => {
+    const clean = trackSymbol.trim().toUpperCase().replace(/^\$/, "");
+    if (!clean) return;
+    setTracking(true);
+    try {
+      const tracked = await postJson<TrendingCoin, Record<string, never>>(
+        `/coins/track/${encodeURIComponent(clean)}`,
+        {}
+      );
+      setFetchedCoins((prev) => [tracked, ...prev.filter((c) => c.symbol !== tracked.symbol)]);
+      setTrackSymbol("");
+      toast.success(`Now tracking $${tracked.symbol} (${tracked.name}) live`);
+      navigate(`/coin/${tracked.symbol}`);
+    } catch {
+      toast.error(`Could not find '${clean}' on DexScreener`);
+    } finally {
+      setTracking(false);
+    }
+  };
 
   useEffect(() => {
     if (snapshot?.trending && snapshot.trending.length > 0) return;
@@ -86,12 +112,33 @@ const TrendingCoins = ({ search = "" }: { search?: string }) => {
 
   return (
     <div className="glass rounded-2xl p-6 glow-border">
-      <div className="flex items-center justify-between mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
           <h3 className="text-sm font-semibold text-foreground">🔥 Trending Coins</h3>
-          <p className="text-xs text-muted-foreground mt-0.5">Live DEX & social ranking — click any coin for deep-dive analytics</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Live DEX & social ranking — click any coin or track a new token</p>
         </div>
-        <span className="text-xs font-mono text-muted-foreground">{coins.length} shown</span>
+        <div className="flex items-center gap-2">
+          <Input
+            value={trackSymbol}
+            onChange={(e) => setTrackSymbol(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleTrackCoin();
+            }}
+            placeholder="Track token (e.g. POPCAT)"
+            className="h-8 w-44 text-xs font-mono"
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={tracking || !trackSymbol.trim()}
+            onClick={() => void handleTrackCoin()}
+            className="h-8 text-xs gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {tracking ? "Adding..." : "Track"}
+          </Button>
+          <span className="text-xs font-mono text-muted-foreground hidden sm:inline">{coins.length} shown</span>
+        </div>
       </div>
 
       <div className="overflow-x-auto">

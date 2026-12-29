@@ -6,18 +6,23 @@ from app.schemas.playground import PlaygroundSimulationRequest, PlaygroundSimula
 from app.services.meme_dataset_scoring import score_meme_coin_dataset
 from app.services.model_training import train_all_models
 from app.services.playground_simulation import simulate_playground
+from app.services.realtime_engine import realtime_hub
 
 router = APIRouter()
 
 
 @router.post("/train-all")
-def train_models(db: Database = Depends(get_db)) -> dict[str, dict]:
-    return train_all_models(db)
+async def train_models(db: Database = Depends(get_db)) -> dict[str, dict]:
+    result = train_all_models(db)
+    await realtime_hub.broadcast(event="models_trained")
+    return result
 
 
 @router.post("/score-meme-data")
-def score_meme_data(db: Database = Depends(get_db)) -> dict[str, object]:
-    return score_meme_coin_dataset(db=db)
+async def score_meme_data(db: Database = Depends(get_db)) -> dict[str, object]:
+    result = score_meme_coin_dataset(db=db)
+    await realtime_hub.broadcast(event="dataset_scored")
+    return result
 
 
 @router.post("/playground-simulate", response_model=PlaygroundSimulationResponse)

@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, BarChart, Bar, PieChart, Pie, Cell } from "recharts";
-import { TrendingUp, TrendingDown, ArrowUpRight, Flame, Eye, MessageSquare, AlertTriangle } from "lucide-react";
+import { TrendingUp, TrendingDown, ArrowUpRight, Flame, Eye, MessageSquare, AlertTriangle, RefreshCw, BrainCircuit } from "lucide-react";
 import DashboardSidebar from "@/components/dashboard/DashboardSidebar";
 import TopBar from "@/components/dashboard/TopBar";
-import { fetchJson, formatCompactNumber, formatPercent, formatPrice } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/sonner";
+import { fetchJson, formatCompactNumber, formatPercent, formatPrice, postJson, timeAgo } from "@/lib/api";
 import { useRealtime } from "@/lib/realtime";
 
 type TrendPoint = {
@@ -30,9 +32,14 @@ type CoinItem = {
 
 type SocialPost = {
   source: string;
+  post_id?: string;
+  author?: string;
+  context?: string;
+  text?: string;
   coin_symbol: string;
   engagement_score: number;
   sentiment_compound: number;
+  created_at?: string;
 };
 
 type TooltipEntry = { name?: string; value?: number | string; color?: string };
@@ -64,6 +71,37 @@ const Trends = () => {
   const [coins, setCoins] = useState<CoinItem[]>([]);
   const [trendPoints, setTrendPoints] = useState<TrendPoint[]>([]);
   const [socialPosts, setSocialPosts] = useState<SocialPost[]>([]);
+  const [fetchingSocial, setFetchingSocial] = useState(false);
+  const [trainingModels, setTrainingModels] = useState(false);
+
+  const handleFetchSocial = async () => {
+    setFetchingSocial(true);
+    try {
+      const res = await postJson<{ fetched_twitter: number; fetched_reddit: number; inserted_db: number; warnings: string[] }, Record<string, boolean | number>>(
+        "/social/fetch",
+        { include_twitter: false, include_reddit: true, reddit_limit: 40, store_in_db: true, export_csv: false }
+      );
+      const updatedPosts = await fetchJson<SocialPost[]>("/social/posts?limit=500");
+      setSocialPosts(updatedPosts);
+      toast.success(`Fetched ${res.fetched_reddit} Reddit posts (${res.inserted_db} new saved)`);
+    } catch {
+      toast.error("Social fetch failed");
+    } finally {
+      setFetchingSocial(false);
+    }
+  };
+
+  const handleTrainModels = async () => {
+    setTrainingModels(true);
+    try {
+      await postJson<Record<string, unknown>, Record<string, never>>("/models/train-all", {});
+      toast.success("All 6 ML models retrained and saved to ml_artifacts");
+    } catch {
+      toast.error("Model training failed");
+    } finally {
+      setTrainingModels(false);
+    }
+  };
 
   const selectedSymbol = useMemo(() => {
     const term = search.trim().toUpperCase();
@@ -333,6 +371,55 @@ const Trends = () => {
                   })}
                 </tbody>
               </table>
+            </div>
+          </motion.div>
+
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }} className="glass rounded-2xl p-6 glow-border-secondary">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">💬 Live Social Feed & ML Controls</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">Ingest fresh crypto posts with VADER sentiment & retrain predictive models</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" disabled={fetchingSocial} onClick={() => void handleFetchSocial()} className="h-8 text-xs gap-1.5">
+                  <RefreshCw className={`w-3.5 h-3.5 ${fetchingSocial ? "animate-spin" : ""}`} />
+                  {fetchingSocial ? "Fetching..." : "Fetch Live Social"}
+                </Button>
+                <Button size="sm" variant="outline" disabled={trainingModels} onClick={() => void handleTrainModels()} className="h-8 text-xs gap-1.5">
+                  <BrainCircuit className="w-3.5 h-3.5 text-primary" />
+                  {trainingModels ? "Training..." : "Retrain ML Models"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-3 max-h-[340px] overflow-y-auto pr-1">
+              {socialPosts.slice(0, 12).map((post, idx) => {
+                const mood =
+                  post.sentiment_compound >= 0.05
+                    ? { label: "Bullish", cls: "bg-success/10 text-success" }
+                    : post.sentiment_compound <= -0.05
+                    ? { label: "Bearish", cls: "bg-destructive/10 text-destructive" }
+                    : { label: "Neutral", cls: "bg-muted text-muted-foreground" };
+                return (
+                  <div key={post.post_id || idx} className="rounded-xl border border-border/60 bg-card/45 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary font-semibold uppercase text-[9px]">{post.source}</span>
+                        <span className="font-semibold text-foreground truncate">{post.author || "anon"}</span>
+                        {post.coin_symbol && <span className="font-mono text-primary">${post.coin_symbol}</span>}
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-semibold ${mood.cls}`}>
+                        {mood.label} ({post.sentiment_compound.toFixed(2)})
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground line-clamp-2">{post.text || post.context}</p>
+                    <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                      <span>Engagement: {post.engagement_score}</span>
+                      <span>{post.created_at ? timeAgo(post.created_at) : "recent"}</span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </motion.div>
         </main>

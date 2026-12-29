@@ -106,6 +106,65 @@ async def _fetch_twitter_posts(
     return posts, warnings
 
 
+def _fetch_public_reddit_fallback(
+    subreddits: list[str],
+    limit: int,
+    tracked_symbols: set[str],
+    analyzer: SentimentIntensityAnalyzer,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    import httpx
+
+    posts: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    headers = {"User-Agent": "HypeXAI-SocialMonitor/1.0"}
+    per_sub = max(5, min(25, limit // max(1, len(subreddits))))
+
+    with httpx.Client(timeout=8.0, headers=headers) as client:
+        for subreddit_name in subreddits:
+            try:
+                resp = client.get(
+                    f"https://www.reddit.com/r/{subreddit_name}/new.json",
+                    params={"limit": per_sub},
+                )
+                if resp.status_code != 200:
+                    warnings.append(f"Public Reddit feed returned HTTP {resp.status_code} for r/{subreddit_name}")
+                    continue
+                children = ((resp.json().get("data") or {}).get("children")) or []
+            except Exception as exc:
+                warnings.append(f"Public Reddit fetch failed for r/{subreddit_name}: {exc}")
+                continue
+
+            for child in children:
+                data = child.get("data") or {}
+                post_id = str(data.get("id") or "").strip()
+                title = str(data.get("title") or "").strip()
+                body = str(data.get("selftext") or "").strip()
+                text = _normalize_text(title, body)
+                if not post_id or not text:
+                    continue
+                author = str(data.get("author") or "redditor")
+                engagement = int((data.get("score") or 0) + (data.get("num_comments") or 0))
+                sentiment = analyzer.polarity_scores(text).get("compound", 0.0)
+                created_utc = data.get("created_utc")
+                created_at = datetime.utcfromtimestamp(float(created_utc)) if created_utc else datetime.utcnow()
+                posts.append(
+                    {
+                        "source": "reddit",
+                        "post_id": post_id,
+                        "author": author,
+                        "context": subreddit_name,
+                        "text": text[:600],
+                        "coin_symbol": _extract_coin_symbol(text, tracked_symbols),
+                        "influencer_handle": author,
+                        "engagement_score": engagement,
+                        "sentiment_compound": float(sentiment),
+                        "created_at": created_at,
+                    }
+                )
+
+    return posts, warnings
+
+
 def _fetch_reddit_posts(
     subreddits: list[str],
     limit: int,
@@ -117,8 +176,15 @@ def _fetch_reddit_posts(
     posts: list[dict[str, Any]] = []
 
     if not settings.reddit_client_id or not settings.reddit_client_secret:
-        warnings.append("Reddit credentials are missing. Set REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET to fetch Reddit posts.")
-        return posts, warnings
+        public_posts, public_warnings = _fetch_public_reddit_fallback(
+            subreddits=subreddits,
+            limit=limit,
+            tracked_symbols=tracked_symbols,
+            analyzer=analyzer,
+        )
+        if not public_posts and not public_warnings:
+            public_warnings.append("Reddit credentials are missing and public feed returned no posts.")
+        return public_posts, public_warnings
 
     try:
         import praw  # type: ignore

@@ -571,6 +571,63 @@ const CoinDetail = () => {
           </motion.div>
         </div>
 
+        {/* Live DEX Pairs table */}
+        {activeCoin.top_pairs && activeCoin.top_pairs.length > 0 && (
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.32 }} className="glass rounded-2xl p-6 glow-border">
+            <h3 className="text-sm font-semibold text-foreground mb-1">Live DexScreener Markets</h3>
+            <p className="text-xs text-muted-foreground mb-4">Top liquidity pools ranked for {coin.symbol}</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-border">
+                    <th className="text-left py-2 text-muted-foreground font-medium">Pair</th>
+                    <th className="text-left py-2 text-muted-foreground font-medium">Chain / DEX</th>
+                    <th className="text-right py-2 text-muted-foreground font-medium">Price</th>
+                    <th className="text-right py-2 text-muted-foreground font-medium">Liquidity</th>
+                    <th className="text-right py-2 text-muted-foreground font-medium">24h Vol</th>
+                    <th className="text-right py-2 text-muted-foreground font-medium">Link</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeCoin.top_pairs.map((pair, idx) => (
+                    <tr key={`${pair.chain_id}-${pair.dex_id}-${idx}`} className="border-b border-border/50 hover:bg-muted/20">
+                      <td className="py-2.5 font-mono font-semibold text-foreground">
+                        {pair.base_symbol || symbol}/{pair.quote_symbol || "USD"}
+                      </td>
+                      <td className="py-2.5 text-muted-foreground uppercase">
+                        {pair.chain_id || "-"} / {pair.dex_id || "-"}
+                      </td>
+                      <td className="py-2.5 text-right font-mono text-foreground">
+                        {pair.price_usd ? formatPrice(pair.price_usd) : "-"}
+                      </td>
+                      <td className="py-2.5 text-right font-mono text-foreground">
+                        {pair.liquidity_usd ? `$${formatCompactNumber(pair.liquidity_usd)}` : "-"}
+                      </td>
+                      <td className="py-2.5 text-right font-mono text-foreground">
+                        {pair.volume_h24 ? `$${formatCompactNumber(pair.volume_h24)}` : "-"}
+                      </td>
+                      <td className="py-2.5 text-right">
+                        {pair.url ? (
+                          <a
+                            href={pair.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            Open <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : (
+                          "-"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </motion.div>
+        )}
+
         {/* Influencers table */}
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.35 }} className="glass rounded-2xl p-6 glow-border">
           <h3 className="text-sm font-semibold text-foreground mb-1">Top Influencers</h3>
