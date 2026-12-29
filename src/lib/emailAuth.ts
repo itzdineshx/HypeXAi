@@ -1,85 +1,63 @@
-const USER_STORAGE_KEY = "hype_email_users";
-const SESSION_STORAGE_KEY = "hype_email_session";
+import { clearAuthToken, postJson, setAuthToken } from "@/lib/api";
 
-export type EmailUser = {
-  email: string;
-  password: string;
-  createdAt: string;
-};
+const SESSION_STORAGE_KEY = "hype_email_session";
 
 export type EmailSession = {
   email: string;
+  userId?: string;
   signedAt: string;
+};
+
+type AuthTokenResponse = {
+  access_token: string;
+  user: {
+    user_id: string;
+    email?: string | null;
+  };
 };
 
 function normalizeEmail(rawEmail: string): string {
   return rawEmail.trim().toLowerCase();
 }
 
-function loadUsers(): EmailUser[] {
-  if (typeof window === "undefined") return [];
-  const raw = window.localStorage.getItem(USER_STORAGE_KEY);
-  if (!raw) return [];
-
-  try {
-    const parsed = JSON.parse(raw) as EmailUser[];
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item) => Boolean(item?.email) && Boolean(item?.password));
-  } catch {
-    return [];
-  }
-}
-
-function saveUsers(users: EmailUser[]): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(users));
-}
-
-export function registerWithEmail(email: string, password: string): EmailSession {
+export async function registerWithEmail(email: string, password: string): Promise<EmailSession> {
   const normalizedEmail = normalizeEmail(email);
   if (!normalizedEmail || !password) {
     throw new Error("Email and password are required.");
   }
 
-  const users = loadUsers();
-  const alreadyExists = users.some((user) => user.email === normalizedEmail);
-  if (alreadyExists) {
-    throw new Error("An account with this email already exists.");
-  }
-
-  users.push({
+  const res = await postJson<AuthTokenResponse, { email: string; password: string }>("/auth/register", {
     email: normalizedEmail,
     password,
-    createdAt: new Date().toISOString(),
   });
-  saveUsers(users);
 
-  const session = {
-    email: normalizedEmail,
+  setAuthToken(res.access_token);
+  const session: EmailSession = {
+    email: res.user.email || normalizedEmail,
+    userId: res.user.user_id,
     signedAt: new Date().toISOString(),
-  } satisfies EmailSession;
-
+  };
   saveEmailSession(session);
   return session;
 }
 
-export function signInWithEmail(email: string, password: string): EmailSession {
+export async function signInWithEmail(email: string, password: string): Promise<EmailSession> {
   const normalizedEmail = normalizeEmail(email);
   if (!normalizedEmail || !password) {
     throw new Error("Email and password are required.");
   }
 
-  const users = loadUsers();
-  const user = users.find((item) => item.email === normalizedEmail && item.password === password);
-  if (!user) {
-    throw new Error("Invalid email or password.");
-  }
-
-  const session = {
+  const res = await postJson<AuthTokenResponse, { email: string; password: string }>("/auth/login", {
     email: normalizedEmail,
-    signedAt: new Date().toISOString(),
-  } satisfies EmailSession;
+    password,
+  });
 
+  setAuthToken(res.access_token);
+  const session: EmailSession = {
+    email: res.user.email || normalizedEmail,
+    userId: res.user.user_id,
+    signedAt: new Date().toISOString(),
+  };
   saveEmailSession(session);
   return session;
 }
@@ -106,4 +84,5 @@ export function saveEmailSession(session: EmailSession): void {
 export function clearEmailSession(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(SESSION_STORAGE_KEY);
+  clearAuthToken();
 }

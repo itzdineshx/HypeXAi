@@ -7,7 +7,7 @@ import TopBar from "@/components/dashboard/TopBar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/sonner";
-import { fetchJson, patchJson, postJson, timeAgo } from "@/lib/api";
+import { fetchJson, getAuthToken, patchJson, postJson, putJson, timeAgo } from "@/lib/api";
 import { isEmailAlertConfigured, sendAlertEmail } from "@/lib/emailAlerts";
 import { useRealtime } from "@/lib/realtime";
 
@@ -79,7 +79,40 @@ const Alerts = () => {
   const [newSeverity, setNewSeverity] = useState("high");
   const [creating, setCreating] = useState(false);
 
+  const [prefsEmail, setPrefsEmail] = useState("");
+  const [prefsSeverity, setPrefsSeverity] = useState("high");
+  const [prefsEnabled, setPrefsEnabled] = useState(true);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const hasJwt = Boolean(getAuthToken());
+
   const { snapshot, tickCount } = useRealtime();
+
+  useEffect(() => {
+    if (!hasJwt) return;
+    fetchJson<{ email_alerts_enabled: boolean; alert_email: string; min_severity: string }>("/auth/preferences")
+      .then((prefs) => {
+        setPrefsEnabled(prefs.email_alerts_enabled);
+        setPrefsEmail(prefs.alert_email || "");
+        setPrefsSeverity(prefs.min_severity || "high");
+      })
+      .catch(() => {});
+  }, [hasJwt]);
+
+  const handleSavePrefs = async () => {
+    setSavingPrefs(true);
+    try {
+      await putJson("/auth/preferences", {
+        email_alerts_enabled: prefsEnabled,
+        alert_email: prefsEmail.trim(),
+        min_severity: prefsSeverity,
+      });
+      toast.success("Alert notification preferences saved");
+    } catch {
+      toast.error("Failed to save alert preferences");
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
 
   const loadAlerts = async () => {
     try {
@@ -273,6 +306,44 @@ const Alerts = () => {
               </ResponsiveContainer>
             </motion.div>
           </div>
+
+          {hasJwt && (
+            <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-2xl p-5 border border-primary/20">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-primary">Your Alert Notification Preferences</h3>
+                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={prefsEnabled}
+                    onChange={(e) => setPrefsEnabled(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  Enable Email Alerts
+                </label>
+              </div>
+              <div className="grid md:grid-cols-[1fr_160px_auto] gap-3">
+                <Input
+                  value={prefsEmail}
+                  onChange={(e) => setPrefsEmail(e.target.value)}
+                  placeholder="Alert email address"
+                  className="h-9 text-xs"
+                />
+                <select
+                  value={prefsSeverity}
+                  onChange={(e) => setPrefsSeverity(e.target.value)}
+                  className="h-9 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                >
+                  <option value="critical">Critical only</option>
+                  <option value="high">High & Critical</option>
+                  <option value="medium">Medium+</option>
+                  <option value="low">All severities</option>
+                </select>
+                <Button size="sm" variant="outline" onClick={() => void handleSavePrefs()} disabled={savingPrefs} className="h-9 text-xs">
+                  {savingPrefs ? "Saving..." : "Save Preferences"}
+                </Button>
+              </div>
+            </motion.div>
+          )}
 
           <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} className="glass rounded-2xl p-5 border border-border/70">
             <div className="flex items-center justify-between mb-3">

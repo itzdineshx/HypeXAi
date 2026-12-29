@@ -152,23 +152,29 @@ const Influence = () => {
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="glass rounded-2xl p-6 glow-border">
               <h3 className="text-sm font-semibold text-foreground mb-1">🎯 Influencer Comparison</h3>
               <p className="text-xs text-muted-foreground mb-5">Top 3 influencers from live database</p>
-              <ResponsiveContainer width="100%" height={260}>
-                <RadarChart data={radarData}>
-                  <PolarGrid stroke="hsl(228, 12%, 20%)" />
-                  <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10, fill: "hsl(215, 20%, 55%)" }} />
-                  <PolarRadiusAxis tick={false} axisLine={false} domain={[0, 100]} />
-                  {top3[0] && (
-                    <Radar name={top3[0].handle} dataKey={top3[0].handle} stroke="hsl(217, 91%, 60%)" fill="hsl(217, 91%, 60%)" fillOpacity={0.15} strokeWidth={2} />
-                  )}
-                  {top3[1] && (
-                    <Radar name={top3[1].handle} dataKey={top3[1].handle} stroke="hsl(270, 70%, 60%)" fill="hsl(270, 70%, 60%)" fillOpacity={0.1} strokeWidth={2} />
-                  )}
-                  {top3[2] && (
-                    <Radar name={top3[2].handle} dataKey={top3[2].handle} stroke="hsl(142, 71%, 45%)" fill="hsl(142, 71%, 45%)" fillOpacity={0.1} strokeWidth={2} />
-                  )}
-                  <Tooltip content={<CustomTooltip />} />
-                </RadarChart>
-              </ResponsiveContainer>
+              {radarData.length > 0 ? (
+                <ResponsiveContainer width="100%" height={260}>
+                  <RadarChart data={radarData}>
+                    <PolarGrid stroke="hsl(228, 12%, 20%)" />
+                    <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10, fill: "hsl(215, 20%, 55%)" }} />
+                    <PolarRadiusAxis tick={false} axisLine={false} domain={[0, 100]} />
+                    {top3[0] && (
+                      <Radar name={top3[0].handle} dataKey={top3[0].handle} stroke="hsl(217, 91%, 60%)" fill="hsl(217, 91%, 60%)" fillOpacity={0.15} strokeWidth={2} />
+                    )}
+                    {top3[1] && (
+                      <Radar name={top3[1].handle} dataKey={top3[1].handle} stroke="hsl(270, 70%, 60%)" fill="hsl(270, 70%, 60%)" fillOpacity={0.1} strokeWidth={2} />
+                    )}
+                    {top3[2] && (
+                      <Radar name={top3[2].handle} dataKey={top3[2].handle} stroke="hsl(142, 71%, 45%)" fill="hsl(142, 71%, 45%)" fillOpacity={0.1} strokeWidth={2} />
+                    )}
+                    <Tooltip content={<CustomTooltip />} />
+                  </RadarChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-[260px] flex items-center justify-center text-xs text-muted-foreground">
+                  Loading influencer comparison...
+                </div>
+              )}
               <div className="flex justify-center gap-6 mt-2">
                 {top3.map((inf, idx) => (
                   <div key={inf.handle} className="flex items-center gap-1.5 text-xs text-muted-foreground">

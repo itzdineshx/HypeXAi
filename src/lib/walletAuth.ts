@@ -1,3 +1,5 @@
+import { clearAuthToken, postJson, setAuthToken } from "@/lib/api";
+
 const AUTH_STORAGE_KEY = "hype_wallet_auth";
 
 export type WalletSession = {
@@ -52,6 +54,7 @@ export function saveWalletSession(session: WalletSession): void {
 export function clearWalletSession(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(AUTH_STORAGE_KEY);
+  clearAuthToken();
 }
 
 export function shortenAddress(address: string): string {
@@ -72,11 +75,30 @@ export async function connectAndSignIn(): Promise<WalletSession> {
 
   const chainId = (await provider.request({ method: "eth_chainId" })) as string;
   const signedAt = new Date().toISOString();
-  const message = `Sign in to Hype Navigator\nWallet: ${address}\nTime: ${signedAt}`;
+
+  // Request a cryptographic sign-in nonce from the backend when reachable.
+  let message = `Sign in to HypeX AI\nWallet: ${address}\nTime: ${signedAt}`;
+  let nonceIssued = false;
+  try {
+    const nonceRes = await postJson<{ message: string }, { address: string }>("/auth/wallet/nonce", { address });
+    message = nonceRes.message;
+    nonceIssued = true;
+  } catch {
+    // Fallback message if backend is temporarily unreachable.
+  }
+
   const signature = (await provider.request({
     method: "personal_sign",
     params: [message, address],
   })) as string;
+
+  if (nonceIssued) {
+    const verified = await postJson<{ access_token: string }, { address: string; signature: string; message: string }>(
+      "/auth/wallet/verify",
+      { address, signature, message }
+    );
+    setAuthToken(verified.access_token);
+  }
 
   const session: WalletSession = {
     address,

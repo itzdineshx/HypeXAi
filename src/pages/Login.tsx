@@ -54,7 +54,7 @@ const Login = () => {
     }
   };
 
-  const handleEmailSignIn = () => {
+  const handleEmailSignIn = async () => {
     setError(null);
     setSuccessMessage(null);
 
@@ -63,17 +63,20 @@ const Login = () => {
       return;
     }
 
+    setLoading(true);
     try {
-      const session = signInWithEmail(signInEmail, signInPassword);
+      const session = await signInWithEmail(signInEmail, signInPassword);
       setSuccessMessage(`Signed in as ${session.email}`);
       navigate("/dashboard", { replace: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Email sign-in failed.";
       setError(message);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleEmailSignUp = () => {
+  const handleEmailSignUp = async () => {
     setError(null);
     setSuccessMessage(null);
 
@@ -92,13 +95,16 @@ const Login = () => {
       return;
     }
 
+    setLoading(true);
     try {
-      const session = registerWithEmail(signUpEmail, signUpPassword);
+      const session = await registerWithEmail(signUpEmail, signUpPassword);
       setSuccessMessage(`Account created for ${session.email}`);
       navigate("/dashboard", { replace: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Sign-up failed.";
       setError(message);
+    } finally {
+      setLoading(false);
     }
   };
 

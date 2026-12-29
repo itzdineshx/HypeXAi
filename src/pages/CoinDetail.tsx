@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ArrowLeft, TrendingUp, TrendingDown, Activity, ShieldCheck, AlertTriangle, Zap, ExternalLink, Users, MessageSquare, BarChart3, Clock, RefreshCw } from "lucide-react";
+import { ArrowLeft, TrendingUp, TrendingDown, Activity, ShieldCheck, AlertTriangle, Zap, ExternalLink, Users, MessageSquare, BarChart3, Clock, RefreshCw, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, BarChart, Bar, PieChart, Pie, Cell } from "recharts";
+import { toast } from "@/components/ui/sonner";
+import { deleteJson, fetchJson, postJson } from "@/lib/api";
 import { useRealtime } from "@/lib/realtime";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api/v1";
@@ -86,6 +88,25 @@ type SocialPostApi = {
   coin_symbol: string;
   engagement_score: number;
   sentiment_compound: number;
+};
+
+type OnchainMetrics = {
+  symbol: string;
+  chain_id: string;
+  base_address?: string | null;
+  pool_count: number;
+  total_liquidity_usd: number;
+  total_volume_24h: number;
+  market_cap: number;
+  liquidity_to_mcap_pct: number;
+  volume_to_liquidity_ratio: number;
+  txns_24h_buys: number;
+  txns_24h_sells: number;
+  buy_sell_ratio: number;
+  net_buy_pressure_pct: number;
+  whale_risk_score: number;
+  whale_risk_level: string;
+  signals: Array<{ level: string; label: string; detail: string }>;
 };
 
 type CoinInfluencer = {
@@ -231,8 +252,51 @@ const CoinDetail = () => {
   const [livePriceHistory, setLivePriceHistory] = useState(priceHistory);
   const [liveSentimentPie, setLiveSentimentPie] = useState(sentimentBreakdown);
   const [liveSocialVolume, setLiveSocialVolume] = useState(socialVolume);
+  const [onchain, setOnchain] = useState<OnchainMetrics | null>(null);
+  const [isPinned, setIsPinned] = useState(false);
+  const [minHypeAlert, setMinHypeAlert] = useState(80);
+  const [minTrustAlert, setMinTrustAlert] = useState(40);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchJson<Array<{ coin_symbol: string; min_hype_alert: number; min_trust_alert: number }>>("/watchlist")
+      .then((items) => {
+        if (!mounted) return;
+        const match = items.find((i) => i.coin_symbol.toUpperCase() === symbol);
+        setIsPinned(Boolean(match));
+        if (match) {
+          setMinHypeAlert(match.min_hype_alert);
+          setMinTrustAlert(match.min_trust_alert);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [symbol]);
+
+  const handleTogglePin = async () => {
+    try {
+      if (isPinned) {
+        await deleteJson(`/watchlist/${encodeURIComponent(symbol)}`);
+        setIsPinned(false);
+        toast.success(`Removed $${symbol} from Watchlist`);
+      } else {
+        await postJson("/watchlist", {
+          coin_symbol: symbol,
+          min_hype_alert: minHypeAlert,
+          min_trust_alert: minTrustAlert,
+          target_price: 0,
+        });
+        setIsPinned(true);
+        toast.success(`Pinned $${symbol} to Watchlist (Hype ≥ ${minHypeAlert}, Trust ≤ ${minTrustAlert}%)`);
+      }
+    } catch {
+      toast.error("Failed to update watchlist");
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -252,12 +316,13 @@ const CoinDetail = () => {
           return fetch(`${API_BASE_URL}/coins/${symbol}`);
         };
 
-        const [detailsRes, influencersRes, alertsRes, trendRes, socialRes] = await Promise.all([
+        const [detailsRes, influencersRes, alertsRes, trendRes, socialRes, onchainRes] = await Promise.all([
           detailsRequest(),
           fetch(`${API_BASE_URL}/coins/${symbol}/influencers`),
           fetch(`${API_BASE_URL}/coins/${symbol}/alerts`),
           fetch(`${API_BASE_URL}/dashboard/trend-chart?symbol=${encodeURIComponent(symbol)}&limit=24`),
           fetch(`${API_BASE_URL}/social/posts?limit=300`),
+          fetch(`${API_BASE_URL}/coins/${symbol}/onchain`),
         ]);
 
         if (!detailsRes.ok) {
@@ -268,6 +333,11 @@ const CoinDetail = () => {
 
         if (mounted) {
           setCoinDetails(detailsPayload);
+        }
+
+        if (onchainRes.ok) {
+          const onchainPayload = (await onchainRes.json()) as OnchainMetrics;
+          if (mounted) setOnchain(onchainPayload);
         }
 
         if (trendRes.ok) {
@@ -412,6 +482,15 @@ const CoinDetail = () => {
           </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            className={`text-xs gap-1 ${isPinned ? "text-warning" : ""}`}
+            onClick={() => void handleTogglePin()}
+          >
+            <Star className={`w-3.5 h-3.5 ${isPinned ? "fill-warning text-warning" : ""}`} />
+            {isPinned ? "Pinned" : "Watchlist"}
+          </Button>
           <Button
             variant="ghost"
             size="sm"
@@ -570,6 +649,63 @@ const CoinDetail = () => {
             </div>
           </motion.div>
         </div>
+
+        {/* On-Chain & Whale Intelligence */}
+        {onchain && (
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.31 }} className="glass rounded-2xl p-6 glow-border-secondary">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">🐋 On-Chain & Whale Intelligence</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Pool liquidity depth, 24h order-flow balance, and whale concentration risk ({onchain.chain_id})
+                </p>
+              </div>
+              <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                onchain.whale_risk_level === "Low" ? "bg-success/10 text-success" :
+                onchain.whale_risk_level === "Medium" ? "bg-warning/10 text-warning" :
+                "bg-destructive/10 text-destructive"
+              }`}>
+                Whale Risk: {onchain.whale_risk_level} ({onchain.whale_risk_score}/100)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+              <div className="rounded-xl border border-border/60 bg-card/45 p-3">
+                <div className="text-[11px] text-muted-foreground">Pooled Liquidity</div>
+                <div className="text-base font-bold font-mono text-foreground">${formatCompactNumber(onchain.total_liquidity_usd)}</div>
+                <div className="text-[10px] text-muted-foreground">{onchain.liquidity_to_mcap_pct}% of MCap</div>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/45 p-3">
+                <div className="text-[11px] text-muted-foreground">24h Order Flow</div>
+                <div className={`text-base font-bold font-mono ${onchain.net_buy_pressure_pct >= 0 ? "text-success" : "text-destructive"}`}>
+                  {onchain.net_buy_pressure_pct >= 0 ? "+" : ""}{onchain.net_buy_pressure_pct}%
+                </div>
+                <div className="text-[10px] text-muted-foreground">{onchain.txns_24h_buys.toLocaleString()} buys / {onchain.txns_24h_sells.toLocaleString()} sells</div>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/45 p-3">
+                <div className="text-[11px] text-muted-foreground">Buy / Sell Ratio</div>
+                <div className="text-base font-bold font-mono text-primary">{onchain.buy_sell_ratio}x</div>
+                <div className="text-[10px] text-muted-foreground">Across {onchain.pool_count} top pools</div>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/45 p-3">
+                <div className="text-[11px] text-muted-foreground">Vol / Liquidity Churn</div>
+                <div className="text-base font-bold font-mono text-foreground">{onchain.volume_to_liquidity_ratio}x</div>
+                <div className="text-[10px] text-muted-foreground">24h turnover velocity</div>
+              </div>
+            </div>
+
+            {onchain.signals.length > 0 && (
+              <div className="grid md:grid-cols-2 gap-2.5">
+                {onchain.signals.map((sig, i) => (
+                  <div key={i} className={`rounded-lg border px-3 py-2 text-xs ${alertColors[sig.level] || alertColors.info}`}>
+                    <div className="font-semibold">{sig.label}</div>
+                    <div className="text-muted-foreground text-[11px] mt-0.5">{sig.detail}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </motion.div>
+        )}
 
         {/* Live DEX Pairs table */}
         {activeCoin.top_pairs && activeCoin.top_pairs.length > 0 && (

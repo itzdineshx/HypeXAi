@@ -46,12 +46,13 @@ It pairs a **FastAPI real-time streaming engine** (`WebSockets` + `SSE` + backgr
 
 - **Live WebSocket & SSE Streaming**: Automatic WebSocket connection (`/api/v1/ws/live`) with exponential-backoff reconnect, HTTP polling fallback (`/api/v1/realtime/snapshot`), and a live status indicator (`LIVE WS` / `LIVE POLL`) + one-click **Sync** button in the top bar.
 - **Background DEX & Anomaly Engine**: Periodically refreshes top tracked coins from DexScreener (async + TTL-cached), recalculates hype/trust/sentiment/prediction scores, records time-series `trend_points`, and runs IsolationForest anomaly checks to trigger live alerts.
-- **Dynamic Token Discovery**: Track any token live from DexScreener via the **Track Token** control on the dashboard (`POST /api/v1/coins/track/{symbol}`) to score, persist, and inspect its liquidity pools immediately.
+- **Dynamic Token Discovery & Watchlist**: Track any token live from DexScreener (`POST /api/v1/coins/track/{symbol}`), pin tokens to your personal **Watchlist** (`/api/v1/watchlist`), and get automatic threshold alerts for hype, trust, or price targets.
+- **On-Chain & Whale Intelligence**: Live DEX pool liquidity depth, liquidity-to-market-cap ratio, 24h buy/sell order flow, volume-to-liquidity turnover, and `0–100` whale concentration risk scoring (`GET /api/v1/coins/{symbol}/onchain`).
 - **Multi-Source Social Sentiment**: Ingests Twitter/X (`twscrape`) and Reddit (`praw` or zero-config public Reddit JSON fallback) with VADER compound sentiment scoring and CSV export.
-- **Interactive Alert Workflow & Email Alerts**: Filter alerts by severity/status, transition alerts (`Investigate` / `Resolve` / `Reopen`), broadcast new custom alerts live, or send formatted alert notifications via EmailJS.
+- **Interactive Alert Workflow & Preferences**: Filter alerts by severity/status, transition alerts (`Investigate` / `Resolve` / `Reopen`), broadcast new custom alerts live, configure per-user alert preferences (`/api/v1/auth/preferences`), or send notifications via EmailJS.
 - **Influence Network Radar & Executive Reports**: Radial influencer network graph, PageRank centrality metrics, hourly social activity distribution, and downloadable JSON/CSV intelligence reports.
-- **Hype Replay & 30-Day ML Playground**: Scrub through historical/live trend points with catalyst event markers, or simulate hypothetical meme token launches powered by `price_direction_predictor.joblib`.
-- **Dual Auth Access Gate**: Supports MetaMask (`personal_sign`) wallet sign-in and email/password authentication with sidebar sign-out.
+- **Hype Replay, Live Strategy Backtester & 30-Day ML Playground**: Scrub through historical/live trend points with catalyst markers, backtest **Hype + Sentiment / Sentiment Only / Hype Breakout** strategies against **Buy & Hold ROI**, or simulate token launches powered by `price_direction_predictor.joblib`.
+- **Multi-User Auth (JWT + EIP-191 Wallet)**: Backend PBKDF2-HMAC-SHA256 email authentication with HS256 JWT bearer tokens (`/api/v1/auth/*`) and cryptographic MetaMask `personal_sign` nonce verification (`eth-account`).
 
 ---
 
@@ -118,7 +119,7 @@ flowchart TD
 | Layer | Technologies |
 | :--- | :--- |
 | **Frontend** | React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui, Recharts, Framer Motion, TanStack Query, React Router v6, EmailJS |
-| **Backend** | FastAPI, Uvicorn, WebSockets, SSE (`StreamingResponse`), `httpx`, Pydantic v2, `pydantic-settings` |
+| **Backend** | FastAPI, Uvicorn, WebSockets, SSE (`StreamingResponse`), `httpx`, Pydantic v2, `pydantic-settings`, `eth-account` (EIP-191) |
 | **Database** | PyMongo (MongoDB) with automatic drop-in SQLite adapter (`LocalSQLiteDatabase`) |
 | **ML & Analytics** | `scikit-learn` (RandomForest, IsolationForest), `numpy`, `joblib`, `vaderSentiment`, `networkx` |
 | **Social Scraping** | `praw` (Reddit OAuth), public Reddit JSON fallback, `twscrape` (Twitter/X) |
@@ -147,16 +148,18 @@ flowchart TD
 │   └── test/                   # Vitest unit tests
 ├── backend/
 │   ├── app/
-│   │   ├── api/routes/         # health, dashboard, coins, alerts, influence, social, models, replay, realtime
-│   │   ├── core/config.py      # Pydantic settings & CORS/path parsing
+│   │   ├── api/routes/         # health, auth, dashboard, coins, alerts, watchlist,
+│   │   │                       # influence, social, models, replay, realtime
+│   │   ├── core/config.py      # Pydantic settings, JWT & CORS/path parsing
 │   │   ├── db/
 │   │   │   ├── session.py      # MongoDB + automatic SQLite router
 │   │   │   ├── sqlite_compat.py# PyMongo-compatible SQLite adapter
 │   │   │   └── init_db.py      # Seeding & influencer bootstrap
-│   │   ├── schemas/            # Pydantic v2 request/response schemas
+│   │   ├── schemas/            # Pydantic v2 request/response & auth schemas
 │   │   └── services/
-│   │       ├── dexscreener.py          # Async + cached DexScreener client
-│   │       ├── realtime_engine.py      # RealtimeHub background loop & WS/SSE broadcaster
+│   │       ├── auth_service.py         # PBKDF2 passwords, HS256 JWT & EIP-191 verify
+│   │       ├── dexscreener.py          # Async + cached DexScreener & whale metrics
+│   │       ├── realtime_engine.py      # RealtimeHub background loop, watchlist & WS/SSE
 │   │       ├── social_ingestion.py     # Twitter/X + Reddit (PRAW + public fallback) + VADER
 │   │       ├── model_training.py       # 6-model training pipeline
 │   │       ├── meme_dataset_scoring.py # Historical CSV scoring pipeline
@@ -251,6 +254,8 @@ npm run dev
 | `MONGODB_DB_NAME` | MongoDB database name | `hype_navigator` |
 | `SQLITE_DB_PATH` | Fallback SQLite path when Mongo is offline | `../hype_navigator.db` |
 | `REALTIME_INTERVAL_SECONDS` | Background DEX & signal tick interval | `15` |
+| `AUTH_SECRET_KEY` | Secret key for HS256 JWT signing | *(dev default)* |
+| `AUTH_TOKEN_EXPIRE_HOURS` | JWT token lifetime in hours | `72` |
 | `CORS_ORIGINS` | Allowed frontend origins (JSON array or CSV) | `http://localhost:8080,...` |
 | `REDDIT_CLIENT_ID` / `_SECRET` | Optional PRAW credentials (falls back to public JSON) | *(optional)* |
 | `TWITTER_ACCOUNTS_DB` | Path to `twscrape` SQLite accounts DB | `./twscrape_accounts.db` |
@@ -282,10 +287,23 @@ Base prefix: `/api/v1`
 | `GET` | `/coins` | Search and filter tracked coins |
 | `GET` | `/coins/{symbol}` | Coin details enriched with live DexScreener snapshot |
 | `GET` | `/coins/{symbol}/realtime` | Full live DexScreener `top_pairs`, token profile, and mood emojis |
+| `GET` | `/coins/{symbol}/onchain` | Live DEX liquidity depth, buy/sell order flow, and whale risk score |
 | `POST` | `/coins/track/{symbol}` | Discover any token on DexScreener, score it, persist it, and broadcast live |
 | `GET` | `/coins/{symbol}/alerts` | Recent alerts for a coin |
 | `GET` | `/coins/{symbol}/influencers` | Top influencers associated with tracked coins |
 | `GET` | `/replay/events` | Catalyst events timeline for hype replay |
+
+### Auth & Watchlist
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/auth/register` | Register email/password account and return HS256 JWT |
+| `POST` | `/auth/login` | Authenticate email/password and return HS256 JWT |
+| `POST` | `/auth/wallet/nonce` | Issue EIP-191 sign-in nonce for MetaMask wallet |
+| `POST` | `/auth/wallet/verify` | Verify MetaMask `personal_sign` signature and return JWT |
+| `GET` | `/auth/me` | Return authenticated user profile |
+| `GET` / `PUT` | `/auth/preferences` | Read or update per-user email alert notification preferences |
+| `GET` / `POST` | `/watchlist` | List or pin tokens with custom hype/trust/price alert thresholds |
+| `DELETE` | `/watchlist/{symbol}` | Unpin a token from the user's watchlist |
 
 ### Alerts, Influence, Social & ML Models
 | Method | Endpoint | Description |

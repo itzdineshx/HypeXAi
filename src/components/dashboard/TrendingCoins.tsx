@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { TrendingUp, TrendingDown, ChevronRight, Plus } from "lucide-react";
+import { TrendingUp, TrendingDown, ChevronRight, Plus, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/sonner";
-import { fetchJson, formatPercent, formatPrice, postJson } from "@/lib/api";
+import { deleteJson, fetchJson, formatPercent, formatPrice, postJson } from "@/lib/api";
 import { useRealtime } from "@/lib/realtime";
 
 type TrendingCoin = {
@@ -39,8 +39,45 @@ const TrendingCoins = ({ search = "" }: { search?: string }) => {
   const navigate = useNavigate();
   const { snapshot } = useRealtime();
   const [fetchedCoins, setFetchedCoins] = useState<TrendingCoin[]>([]);
+  const [watchlistSymbols, setWatchlistSymbols] = useState<string[]>([]);
+  const [viewMode, setViewMode] = useState<"all" | "watchlist">("all");
   const [trackSymbol, setTrackSymbol] = useState("");
   const [tracking, setTracking] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchJson<Array<{ coin_symbol: string }>>("/watchlist")
+      .then((items) => {
+        if (mounted) setWatchlistSymbols(items.map((i) => i.coin_symbol.toUpperCase()));
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const toggleWatchlist = async (symbol: string) => {
+    const clean = symbol.toUpperCase();
+    const isPinned = watchlistSymbols.includes(clean);
+    try {
+      if (isPinned) {
+        await deleteJson(`/watchlist/${encodeURIComponent(clean)}`);
+        setWatchlistSymbols((prev) => prev.filter((s) => s !== clean));
+        toast.success(`Removed $${clean} from Watchlist`);
+      } else {
+        await postJson("/watchlist", {
+          coin_symbol: clean,
+          min_hype_alert: 80,
+          min_trust_alert: 40,
+          target_price: 0,
+        });
+        setWatchlistSymbols((prev) => [...prev, clean]);
+        toast.success(`Pinned $${clean} to Watchlist`);
+      }
+    } catch {
+      toast.error("Failed to update watchlist");
+    }
+  };
 
   const handleTrackCoin = async () => {
     const clean = trackSymbol.trim().toUpperCase().replace(/^\$/, "");
@@ -94,9 +131,13 @@ const TrendingCoins = ({ search = "" }: { search?: string }) => {
     }
 
     const term = search.trim().toLowerCase();
-    const filtered = term
+    let filtered = term
       ? raw.filter((c) => c.symbol.toLowerCase().includes(term) || c.name.toLowerCase().includes(term))
       : raw;
+
+    if (viewMode === "watchlist") {
+      filtered = filtered.filter((c) => watchlistSymbols.includes(c.symbol.toUpperCase()));
+    }
 
     return filtered.map((coin) => ({
       id: coin.symbol,
@@ -108,7 +149,7 @@ const TrendingCoins = ({ search = "" }: { search?: string }) => {
       trust: coin.trust_score,
       up: coin.change_24h >= 0,
     }));
-  }, [snapshot, fetchedCoins, search]);
+  }, [snapshot, fetchedCoins, search, viewMode, watchlistSymbols]);
 
   return (
     <div className="glass rounded-2xl p-6 glow-border">
@@ -117,7 +158,21 @@ const TrendingCoins = ({ search = "" }: { search?: string }) => {
           <h3 className="text-sm font-semibold text-foreground">🔥 Trending Coins</h3>
           <p className="text-xs text-muted-foreground mt-0.5">Live DEX & social ranking — click any coin or track a new token</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-lg border border-border/60 p-0.5 text-[11px]">
+            <button
+              onClick={() => setViewMode("all")}
+              className={`px-2 py-1 rounded-md font-medium transition-colors ${viewMode === "all" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}
+            >
+              All
+            </button>
+            <button
+              onClick={() => setViewMode("watchlist")}
+              className={`px-2 py-1 rounded-md font-medium transition-colors ${viewMode === "watchlist" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}
+            >
+              Watchlist ({watchlistSymbols.length})
+            </button>
+          </div>
           <Input
             value={trackSymbol}
             onChange={(e) => setTrackSymbol(e.target.value)}
@@ -188,9 +243,18 @@ const TrendingCoins = ({ search = "" }: { search?: string }) => {
                   </span>
                 </td>
                 <td className="py-3 text-right">
-                  <Link to={`/coin/${c.id}`}>
-                    <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
-                  </Link>
+                  <div className="inline-flex items-center gap-2">
+                    <button
+                      onClick={() => void toggleWatchlist(c.id)}
+                      title={watchlistSymbols.includes(c.id.toUpperCase()) ? "Remove from Watchlist" : "Pin to Watchlist"}
+                      className="text-muted-foreground hover:text-warning transition-colors"
+                    >
+                      <Star className={`w-3.5 h-3.5 ${watchlistSymbols.includes(c.id.toUpperCase()) ? "fill-warning text-warning" : ""}`} />
+                    </button>
+                    <Link to={`/coin/${c.id}`}>
+                      <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
+                    </Link>
+                  </div>
                 </td>
               </tr>
             ))}
