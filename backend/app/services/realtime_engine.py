@@ -394,6 +394,52 @@ class RealtimeHub:
             }
         )
 
+    def _check_watchlist_thresholds(
+        self,
+        db: Any,
+        symbol: str,
+        price: float,
+        hype_score: int,
+        trust_score: int,
+    ) -> None:
+        now = datetime.utcnow()
+        recent_cutoff = now - timedelta(minutes=30)
+        watchers = list(db["watchlist"].find({"coin_symbol": symbol}, {"_id": 0}))
+        for watch in watchers:
+            triggers: list[tuple[str, str, str]] = []
+            min_hype = int(watch.get("min_hype_alert", 80))
+            min_trust = int(watch.get("min_trust_alert", 40))
+            target_price = float(watch.get("target_price", 0.0))
+
+            if min_hype > 0 and hype_score >= min_hype:
+                triggers.append(("Watchlist Hype Alert", f"{symbol} hype reached {hype_score}/100 (threshold ≥ {min_hype})", "high"))
+            if min_trust > 0 and trust_score <= min_trust:
+                triggers.append(("Watchlist Trust Warning", f"{symbol} trust dropped to {trust_score}% (threshold ≤ {min_trust}%)", "critical"))
+            if target_price > 0 and price >= target_price:
+                triggers.append(("Watchlist Price Target", f"{symbol} hit ${price:.6f} (target ≥ ${target_price:.6f})", "medium"))
+
+            for title, message, severity in triggers:
+                existing = list(
+                    db["alerts"]
+                    .find({"coin_symbol": symbol, "title": title}, {"_id": 0})
+                    .sort("created_at", DESCENDING)
+                    .limit(1)
+                )
+                if existing and isinstance(existing[0].get("created_at"), datetime) and existing[0]["created_at"] > recent_cutoff:
+                    continue
+                db["alerts"].insert_one(
+                    {
+                        "id": get_next_sequence("alerts"),
+                        "type": "danger" if severity == "critical" else "warning",
+                        "title": title,
+                        "coin_symbol": symbol,
+                        "message": message,
+                        "severity": severity,
+                        "status": "active",
+                        "created_at": now,
+                    }
+                )
+
     async def run_realtime_tick(self, bypass_cache: bool = False, include_social: bool = False) -> dict[str, Any]:
         async with self._tick_lock:
             db = SessionLocal()
@@ -514,6 +560,13 @@ class RealtimeHub:
                         mentions=mentions_now,
                         mention_delta=mention_delta,
                         sentiment=sentiment_score,
+                    )
+                    self._check_watchlist_thresholds(
+                        db=db,
+                        symbol=symbol,
+                        price=float(live_price),
+                        hype_score=hype_score,
+                        trust_score=trust_score,
                     )
                     updated_symbols.append(symbol)
 

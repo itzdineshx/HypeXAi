@@ -10,7 +10,7 @@ from typing import Any
 
 from pymongo import ASCENDING, ReturnDocument, UpdateOne
 
-_DATETIME_FIELDS = {"ts", "created_at", "occurred_at"}
+_DATETIME_FIELDS = {"ts", "created_at", "occurred_at", "updated_at"}
 
 _TABLE_SCHEMAS: dict[str, str] = {
     "coins": """
@@ -102,6 +102,47 @@ _TABLE_SCHEMAS: dict[str, str] = {
         CREATE TABLE IF NOT EXISTS counters (
             _id TEXT PRIMARY KEY,
             seq INTEGER NOT NULL
+        )
+    """,
+    "users": """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT UNIQUE NOT NULL,
+            email TEXT,
+            password_hash TEXT,
+            wallet_address TEXT,
+            auth_type TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    """,
+    "auth_nonces": """
+        CREATE TABLE IF NOT EXISTS auth_nonces (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            wallet_address TEXT UNIQUE NOT NULL,
+            nonce TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    """,
+    "watchlist": """
+        CREATE TABLE IF NOT EXISTS watchlist (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            coin_symbol TEXT NOT NULL,
+            min_hype_alert INTEGER DEFAULT 80,
+            min_trust_alert INTEGER DEFAULT 40,
+            target_price REAL DEFAULT 0.0,
+            created_at TEXT NOT NULL,
+            UNIQUE(user_id, coin_symbol)
+        )
+    """,
+    "user_preferences": """
+        CREATE TABLE IF NOT EXISTS user_preferences (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT UNIQUE NOT NULL,
+            email_alerts_enabled INTEGER DEFAULT 1,
+            alert_email TEXT DEFAULT '',
+            min_severity TEXT DEFAULT 'high',
+            updated_at TEXT NOT NULL
         )
     """,
 }

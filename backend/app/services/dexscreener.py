@@ -124,6 +124,9 @@ def _parse_pairs_payload(symbol: str, payload: Any, limit: int) -> list[dict[str
     output: list[dict[str, Any]] = []
 
     for ranked_pair in ranked_pairs:
+        txns_h24 = (ranked_pair.get("txns") or {}).get("h24") or {}
+        buys = int(txns_h24.get("buys") or 0)
+        sells = int(txns_h24.get("sells") or 0)
         output.append(
             {
                 "chain_id": ranked_pair.get("chainId"),
@@ -131,11 +134,16 @@ def _parse_pairs_payload(symbol: str, payload: Any, limit: int) -> list[dict[str
                 "pair_address": ranked_pair.get("pairAddress"),
                 "url": ranked_pair.get("url"),
                 "price_usd": _to_float(ranked_pair.get("priceUsd")),
+                "price_change_h1": _to_float((ranked_pair.get("priceChange") or {}).get("h1")),
+                "price_change_h6": _to_float((ranked_pair.get("priceChange") or {}).get("h6")),
                 "price_change_h24": _to_float((ranked_pair.get("priceChange") or {}).get("h24")),
                 "liquidity_usd": _to_float((ranked_pair.get("liquidity") or {}).get("usd")),
                 "fdv": _to_float(ranked_pair.get("fdv")),
                 "market_cap": _to_float(ranked_pair.get("marketCap")),
                 "volume_h24": _to_float((ranked_pair.get("volume") or {}).get("h24")),
+                "txns_h24_buys": buys,
+                "txns_h24_sells": sells,
+                "base_address": (ranked_pair.get("baseToken") or {}).get("address"),
                 "base_symbol": (ranked_pair.get("baseToken") or {}).get("symbol"),
                 "base_name": (ranked_pair.get("baseToken") or {}).get("name"),
                 "quote_symbol": (ranked_pair.get("quoteToken") or {}).get("symbol"),
@@ -346,3 +354,79 @@ async def fetch_realtime_coin_snapshot_async(
 def fetch_top_pair_for_symbol(symbol: str, timeout_seconds: float = 8.0) -> dict[str, Any] | None:
     top_pairs = fetch_top_pairs_for_symbol(symbol=symbol, timeout_seconds=timeout_seconds, limit=1)
     return top_pairs[0] if top_pairs else None
+
+
+def compute_onchain_whale_metrics(
+    symbol: str,
+    top_pairs: list[dict[str, Any]],
+    fallback_mcap: float,
+    fallback_volume: float,
+) -> dict[str, Any]:
+    """Compute live on-chain liquidity, order-flow, and whale concentration risk metrics."""
+    primary = top_pairs[0] if top_pairs else {}
+    total_liquidity = sum(float(p.get("liquidity_usd") or 0.0) for p in top_pairs)
+    total_volume = sum(float(p.get("volume_h24") or 0.0) for p in top_pairs) or fallback_volume
+    mcap = float(primary.get("market_cap") or primary.get("fdv") or fallback_mcap or 0.0)
+
+    buys = sum(int(p.get("txns_h24_buys") or 0) for p in top_pairs)
+    sells = sum(int(p.get("txns_h24_sells") or 0) for p in top_pairs)
+    total_txns = buys + sells
+    buy_sell_ratio = round(buys / max(1, sells), 2) if total_txns > 0 else 1.0
+    net_buy_pressure_pct = round(((buys - sells) / max(1, total_txns)) * 100.0, 2) if total_txns > 0 else 0.0
+
+    liq_to_mcap_pct = round((total_liquidity / max(1.0, mcap)) * 100.0, 2) if mcap > 0 else 0.0
+    vol_to_liq_ratio = round(total_volume / max(1.0, total_liquidity), 2) if total_liquidity > 0 else 0.0
+
+    whale_risk_score = 35
+    signals: list[dict[str, str]] = []
+
+    if total_liquidity <= 0:
+        whale_risk_score += 25
+        signals.append({"level": "warning", "label": "No Active DEX Pool", "detail": "Using local fallback metrics; no live DEX liquidity reported."})
+    elif liq_to_mcap_pct < 1.5:
+        whale_risk_score += 28
+        signals.append({"level": "danger", "label": "Thin Liquidity Ratio", "detail": f"Liquidity is only {liq_to_mcap_pct}% of market cap — higher slippage & whale impact risk."})
+    elif liq_to_mcap_pct >= 5.0:
+        whale_risk_score -= 12
+        signals.append({"level": "info", "label": "Deep Liquidity Buffer", "detail": f"Liquidity covers {liq_to_mcap_pct}% of market cap across {len(top_pairs)} pools."})
+
+    if vol_to_liq_ratio > 6.0:
+        whale_risk_score += 20
+        signals.append({"level": "warning", "label": "High Whale Turnover", "detail": f"24h volume is {vol_to_liq_ratio}x pooled liquidity — rapid rotation or wash activity."})
+    elif vol_to_liq_ratio > 0:
+        signals.append({"level": "info", "label": "Normal Pool Turnover", "detail": f"24h volume / liquidity ratio is {vol_to_liq_ratio}x."})
+
+    if net_buy_pressure_pct >= 12.0:
+        signals.append({"level": "info", "label": "Net Accumulation", "detail": f"Buy orders lead sells ({buys:,} buys vs {sells:,} sells, {net_buy_pressure_pct:+.1f}%)."})
+    elif net_buy_pressure_pct <= -12.0:
+        whale_risk_score += 15
+        signals.append({"level": "danger", "label": "Distribution Pressure", "detail": f"Sell orders outpace buys ({sells:,} sells vs {buys:,} buys, {net_buy_pressure_pct:+.1f}%)."})
+
+    whale_risk_score = max(5, min(98, whale_risk_score))
+    if whale_risk_score >= 75:
+        whale_risk_level = "Critical"
+    elif whale_risk_score >= 55:
+        whale_risk_level = "High"
+    elif whale_risk_score >= 35:
+        whale_risk_level = "Medium"
+    else:
+        whale_risk_level = "Low"
+
+    return {
+        "symbol": symbol.upper(),
+        "chain_id": primary.get("chain_id") or "multi-chain",
+        "base_address": primary.get("base_address"),
+        "pool_count": len(top_pairs),
+        "total_liquidity_usd": round(total_liquidity, 2),
+        "total_volume_24h": round(total_volume, 2),
+        "market_cap": round(mcap, 2),
+        "liquidity_to_mcap_pct": liq_to_mcap_pct,
+        "volume_to_liquidity_ratio": vol_to_liq_ratio,
+        "txns_24h_buys": buys,
+        "txns_24h_sells": sells,
+        "buy_sell_ratio": buy_sell_ratio,
+        "net_buy_pressure_pct": net_buy_pressure_pct,
+        "whale_risk_score": whale_risk_score,
+        "whale_risk_level": whale_risk_level,
+        "signals": signals,
+    }

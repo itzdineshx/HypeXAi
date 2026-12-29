@@ -101,3 +101,7 @@ def ensure_indexes(db: Database | LocalSQLiteDatabase) -> None:
     db["influence_metrics"].create_index([("influencer_handle", ASCENDING), ("metric", ASCENDING)])
     db["replay_events"].create_index([("id", ASCENDING)], unique=True)
     db["social_posts"].create_index([("source", ASCENDING), ("post_id", ASCENDING)], unique=True)
+    db["users"].create_index([("user_id", ASCENDING)], unique=True)
+    db["auth_nonces"].create_index([("wallet_address", ASCENDING)], unique=True)
+    db["watchlist"].create_index([("user_id", ASCENDING), ("coin_symbol", ASCENDING)], unique=True)
+    db["user_preferences"].create_index([("user_id", ASCENDING)], unique=True)

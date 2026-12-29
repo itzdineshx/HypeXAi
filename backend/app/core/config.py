@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     mongodb_db_name: str = "hype_navigator"
     sqlite_db_path: str = "../hype_navigator.db"
     realtime_interval_seconds: int = 15
+    auth_secret_key: str = "hypex-ai-dev-secret-change-in-prod"
+    auth_token_expire_hours: int = 72
     cors_origins: Annotated[list[str], NoDecode] = [
         "http://localhost:8080",
         "http://127.0.0.1:8080",

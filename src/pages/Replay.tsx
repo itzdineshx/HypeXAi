@@ -58,6 +58,11 @@ const Replay = () => {
   const [trendPoints, setTrendPoints] = useState<TrendPoint[]>([]);
   const [events, setEvents] = useState<ReplayEvent[]>([]);
 
+  const [strategyMode, setStrategyMode] = useState<"combined" | "sentiment" | "hype">("combined");
+  const [entryThreshold, setEntryThreshold] = useState(60);
+  const [exitThreshold, setExitThreshold] = useState(45);
+  const [initialCapital, setInitialCapital] = useState(1000);
+
   const coinTabs = useMemo(() => {
     const base = snapshot?.trending?.length
       ? snapshot.trending.slice(0, 6).map((c) => c.symbol)
@@ -140,6 +145,80 @@ const Replay = () => {
   const visibleData = data.slice(0, safePos + 1);
   const current = data[safePos];
   const peakHype = Math.max(...data.map((d) => d.hype));
+
+  const backtest = useMemo(() => {
+    const validPoints = data.filter((d) => d.price > 0);
+    if (validPoints.length < 2) {
+      return {
+        curve: [] as Array<{ label: string; strategy: number; buyHold: number }>,
+        strategyRoi: 0,
+        buyHoldRoi: 0,
+        finalEquity: initialCapital,
+        buyHoldEquity: initialCapital,
+        trades: 0,
+        winRate: 0,
+      };
+    }
+
+    const startPrice = validPoints[0].price;
+    let cash = initialCapital;
+    let tokens = 0;
+    let inPosition = false;
+    let entryPrice = 0;
+    let trades = 0;
+    let wins = 0;
+
+    const curve = validPoints.map((pt) => {
+      const signalScore =
+        strategyMode === "sentiment"
+          ? pt.sentiment
+          : strategyMode === "hype"
+          ? pt.hype
+          : Math.round(pt.hype * 0.55 + pt.sentiment * 0.45);
+
+      if (!inPosition && signalScore >= entryThreshold) {
+        tokens = cash / pt.price;
+        cash = 0;
+        inPosition = true;
+        entryPrice = pt.price;
+        trades += 1;
+      } else if (inPosition && signalScore <= exitThreshold) {
+        cash = tokens * pt.price;
+        if (pt.price > entryPrice) wins += 1;
+        tokens = 0;
+        inPosition = false;
+      }
+
+      const strategyEquity = inPosition ? tokens * pt.price : cash;
+      const buyHoldEquity = (initialCapital / startPrice) * pt.price;
+      return {
+        label: pt.label,
+        strategy: Number(strategyEquity.toFixed(2)),
+        buyHold: Number(buyHoldEquity.toFixed(2)),
+      };
+    });
+
+    const lastPoint = validPoints[validPoints.length - 1];
+    if (inPosition) {
+      if (lastPoint.price > entryPrice) wins += 1;
+    }
+
+    const finalEquity = curve[curve.length - 1]?.strategy ?? initialCapital;
+    const buyHoldEquity = curve[curve.length - 1]?.buyHold ?? initialCapital;
+    const strategyRoi = ((finalEquity - initialCapital) / Math.max(1, initialCapital)) * 100;
+    const buyHoldRoi = ((buyHoldEquity - initialCapital) / Math.max(1, initialCapital)) * 100;
+    const winRate = trades > 0 ? Math.round((wins / trades) * 100) : 0;
+
+    return {
+      curve,
+      strategyRoi,
+      buyHoldRoi,
+      finalEquity,
+      buyHoldEquity,
+      trades,
+      winRate,
+    };
+  }, [data, strategyMode, entryThreshold, exitThreshold, initialCapital]);
 
   return (
     <div className="min-h-screen bg-background flex">
@@ -312,6 +391,126 @@ const Replay = () => {
               </div>
             </motion.div>
           </div>
+
+          {/* Live Strategy Backtesting */}
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }} className="glass rounded-2xl p-6 glow-border-secondary space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">📈 Strategy Backtester ({selectedCoin})</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Test momentum/sentiment entry & exit rules against historical & live trend points vs. Buy & Hold
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {(
+                  [
+                    { id: "combined", label: "Hype + Sentiment" },
+                    { id: "sentiment", label: "Sentiment Only" },
+                    { id: "hype", label: "Hype Breakout" },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    onClick={() => setStrategyMode(mode.id)}
+                    className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                      strategyMode === mode.id ? "bg-primary/20 text-primary" : "bg-muted/40 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div className="rounded-xl border border-border/60 bg-card/45 p-3 space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Entry Signal ≥</span>
+                  <span className="font-mono text-primary font-semibold">{entryThreshold}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={40}
+                  max={90}
+                  value={entryThreshold}
+                  onChange={(e) => setEntryThreshold(Number(e.target.value))}
+                  className="w-full h-1.5 bg-muted rounded-full accent-primary cursor-pointer"
+                />
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/45 p-3 space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Exit Signal ≤</span>
+                  <span className="font-mono text-warning font-semibold">{exitThreshold}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={75}
+                  value={exitThreshold}
+                  onChange={(e) => setExitThreshold(Number(e.target.value))}
+                  className="w-full h-1.5 bg-muted rounded-full accent-warning cursor-pointer"
+                />
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/45 p-3 space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Initial Capital ($)</span>
+                  <span className="font-mono text-foreground font-semibold">${initialCapital.toLocaleString()}</span>
+                </div>
+                <input
+                  type="range"
+                  min={500}
+                  max={10000}
+                  step={500}
+                  value={initialCapital}
+                  onChange={(e) => setInitialCapital(Number(e.target.value))}
+                  className="w-full h-1.5 bg-muted rounded-full accent-success cursor-pointer"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-border/60 bg-card/40 p-3">
+                <div className="text-[11px] text-muted-foreground">Strategy ROI</div>
+                <div className={`text-lg font-bold font-mono ${backtest.strategyRoi >= 0 ? "text-success" : "text-destructive"}`}>
+                  {backtest.strategyRoi >= 0 ? "+" : ""}{backtest.strategyRoi.toFixed(2)}%
+                </div>
+                <div className="text-[10px] text-muted-foreground">${backtest.finalEquity.toLocaleString()}</div>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/40 p-3">
+                <div className="text-[11px] text-muted-foreground">Buy & Hold ROI</div>
+                <div className={`text-lg font-bold font-mono ${backtest.buyHoldRoi >= 0 ? "text-primary" : "text-destructive"}`}>
+                  {backtest.buyHoldRoi >= 0 ? "+" : ""}{backtest.buyHoldRoi.toFixed(2)}%
+                </div>
+                <div className="text-[10px] text-muted-foreground">${backtest.buyHoldEquity.toLocaleString()}</div>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/40 p-3">
+                <div className="text-[11px] text-muted-foreground">Alpha vs Hold</div>
+                <div className={`text-lg font-bold font-mono ${(backtest.strategyRoi - backtest.buyHoldRoi) >= 0 ? "text-success" : "text-warning"}`}>
+                  {(backtest.strategyRoi - backtest.buyHoldRoi) >= 0 ? "+" : ""}
+                  {(backtest.strategyRoi - backtest.buyHoldRoi).toFixed(2)}%
+                </div>
+                <div className="text-[10px] text-muted-foreground">Relative edge</div>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/40 p-3">
+                <div className="text-[11px] text-muted-foreground">Executed Trades</div>
+                <div className="text-lg font-bold font-mono text-foreground">{backtest.trades}</div>
+                <div className="text-[10px] text-muted-foreground">Win rate: {backtest.winRate}%</div>
+              </div>
+            </div>
+
+            {backtest.curve.length > 0 && (
+              <ResponsiveContainer width="100%" height={230}>
+                <AreaChart data={backtest.curve}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 12%, 16%)" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 10, fill: "hsl(215, 20%, 55%)" }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<CustomTooltip />} />
+                  <Area type="monotone" dataKey="strategy" name="Strategy ($)" stroke="hsl(142, 71%, 45%)" fill="hsl(142, 71%, 45%)" fillOpacity={0.18} strokeWidth={2} />
+                  <Area type="monotone" dataKey="buyHold" name="Buy & Hold ($)" stroke="hsl(217, 91%, 60%)" fill="hsl(217, 91%, 60%)" fillOpacity={0.1} strokeWidth={2} />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </motion.div>
         </main>
       </div>
     </div>

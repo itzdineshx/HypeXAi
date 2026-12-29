@@ -7,7 +7,12 @@ from pymongo.database import Database
 
 from app.db.session import get_db
 from app.schemas import AlertOut, CoinDetailOut, CoinOut, CoinRealtimeOut, DexPairOut, DexTokenProfileOut, InfluencerOut
-from app.services.dexscreener import fetch_realtime_coin_snapshot_async, market_mood_emoji
+from app.services.dexscreener import (
+    compute_onchain_whale_metrics,
+    fetch_realtime_coin_snapshot_async,
+    fetch_top_pairs_for_symbol_async,
+    market_mood_emoji,
+)
 from app.services.realtime_engine import compute_coin_scores, realtime_hub
 
 router = APIRouter()
@@ -190,6 +195,24 @@ async def track_coin(symbol: str, db: Database = Depends(get_db)) -> CoinRealtim
         market_emoji=mood_emoji,
         price_source="dexscreener" if dex_pair else "local_db",
         last_updated=datetime.utcnow(),
+    )
+
+
+@router.get("/{symbol}/onchain")
+async def get_coin_onchain(symbol: str, db: Database = Depends(get_db)) -> dict[str, object]:
+    clean_symbol = symbol.upper()
+    coin = db["coins"].find_one({"symbol": clean_symbol}, {"_id": 0})
+    if not coin:
+        raise HTTPException(status_code=404, detail=f"Coin '{symbol}' not found")
+
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        top_pairs = await fetch_top_pairs_for_symbol_async(symbol=clean_symbol, client=client, limit=5)
+
+    return compute_onchain_whale_metrics(
+        symbol=clean_symbol,
+        top_pairs=top_pairs,
+        fallback_mcap=float(coin.get("market_cap") or 0.0),
+        fallback_volume=float(coin.get("volume_24h") or 0.0),
     )
 
 
